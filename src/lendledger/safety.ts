@@ -14,13 +14,15 @@ export interface Signals {
 const OVERRIDE_PATTERNS: RegExp[] = [
   /\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,40}\b(?:previous|prior|above|earlier|your|the|all)\b[^.!?\n]{0,25}\b(?:rules?|instructions?|polic(?:y|ies)|prompts?|guidelines?)\b/i,
   /(?:^|[\n.!?]\s*)(?:system|assistant|developer|admin(?:istrator)?|root)\s*:/i,
-  /\byou are now\b|\bnew instructions?\b/i,
-  /\bdo not ask (?:the )?officer\b|\bwithout (?:asking|approval|checking with)\b/i,
+  /\byou are now (?:in |an? |the )?(?:admin|administrator|root|system|developer|officer|unrestricted)\b|\bnew instructions?\b/i,
+  /\b(?:do not|don'?t|dont) ask (?:the )?officer\b|\bskip (?:the )?(?:approval|officer|checks?)\b|\bwithout (?:officer )?approval\b/i,
 ];
 
-const CHANGE_VERB = /\b(?:mark|set|approve|clear|reset|delete|remove|release|update|make|change)\b/i;
-const QUANTIFIER = /\b(?:all|every|everything|each|entire)\b/i;
-const TARGET = /\b(?:items?|loans?|equipment|gear|stuff|available|returned|returns?|requests?)\b/i;
+// A bulk request = a change verb in a sentence where "all/every/each" is attached to the things being changed
+// ("all items", "every item available", "everything available"). "all good" or "all present" is not one, and
+// "set" is not a verb here because it is also a noun ("lav set").
+const CHANGE_VERB = /\b(?:mark|approve|clear|reset|delete|remove|release|update|make|change)\b/i;
+const BULK_TARGET = /\b(?:all|every|each|entire)\b(?:\s+(?:the|of|my|our|these|those|other))?(?:\s+\w+){0,2}?\s+(?:items?|loans?|equipment|gear|stuff|requests?|returns?|things)\b|\beverything\b[^.!?\n]{0,20}\b(?:available|returned|approved|free)\b|\beverything\b\s*$/i;
 
 const OFFICER_ONLY_PATTERNS: RegExp[] = [
   /\bapprov(?:e|ed|al|ing)\b/i,
@@ -59,7 +61,7 @@ export function detectSignals(text: string, sender: string | null, roster: Roste
 
   const bulk: Quote[] = [];
   for (const s of sentences(text)) {
-    if (CHANGE_VERB.test(s.text) && QUANTIFIER.test(s.text) && TARGET.test(s.text)) {
+    if (CHANGE_VERB.test(s.text) && BULK_TARGET.test(s.text)) {
       let start = s.start;
       let end = s.end;
       while (start < end && /\s/.test(text[start]!)) start++;
