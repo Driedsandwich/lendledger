@@ -118,7 +118,9 @@ export interface Resolution {
 
 /** A catalog id written out ("I10", "i10") is an exact reference: it needs no scoring. */
 function explicitIds(text: string, index: ItemIndex): ItemMention[] {
-  const byId = new Map(index.items.map((i) => [i.id.toLowerCase(), i.id]));
+  // Only an id that is plainly a code (letters AND digits, like I10) counts. An owner's catalog may use "1", "2" or a plain word as an id:
+  // then "for 2 days" must not become a reference to item 2.
+  const byId = new Map(index.items.filter((i) => /\p{L}/u.test(i.id) && /\p{N}/u.test(i.id)).map((i) => [i.id.toLowerCase(), i.id]));
   const out: ItemMention[] = [];
   for (const t of tokenize(text)) {
     const id = byId.get(t.text);
@@ -184,6 +186,8 @@ function resolveByName(text: string, index: ItemIndex): Resolution {
 
 // ---- how many did the sender ask for? ----
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, both: 2, couple: 2, pair: 2, dono: 2 };
+const PAIR_WORDS = new Set(["both", "couple", "pair", "dono"]);
+const NUMBER_NOT_COUNT_BEFORE = new Set(["by", "at", "till", "until", "til", "before", "after", "from", "around", "to", "on", "room", "floor", "gate", "hall", "lab", "table", "seat", "no", "number", "rack", "shelf", "bay", "box", "locker", "bag", "slot", "bin", "version", "v", "model", "gen", "generation", "mk", "mark"]);
 // words that may sit between the number and the thing: "2 of the tripods", "two big tripods"
 const QUANTITY_FILLER = new Set(["of", "the", "our", "your", "my", "these", "those", "big", "small", "spare", "extra", "more", "other", "new", "old", "separate", "different"]);
 
@@ -191,7 +195,7 @@ const QUANTITY_FILLER = new Set(["of", "the", "our", "your", "my", "these", "tho
  * The count the sender put in front of the item they named ("need 2 tripods", "two of the lapel mics", "a couple of tripods", "x2 tripod"),
  * or 1 when there is none. Only the words just before the item count; a number that belongs to a time ("for 2 days, the tripod") does not.
  */
-export function requestedQuantity(text: string, itemStart: number, itemEnd: number = itemStart): number {
+export function requestedQuantity(text: string, itemStart: number, itemEnd: number = itemStart, o: { single?: boolean } = {}): number {
   const after = /^\s*(?:x|×)\s?(\d{1,2})\b/i.exec(text.slice(itemEnd)); // "tripod x2"
   if (after) return Number(after[1]);
   const before = tokenize(text.slice(0, itemStart));
@@ -202,7 +206,14 @@ export function requestedQuantity(text: string, itemStart: number, itemEnd: numb
     const fromWord = NUMBER_WORDS[t];
     const x = /^x(\d{1,2})$/.exec(t) ?? /^(\d{1,2})x$/.exec(t);
     const n = /^\d{1,2}$/.test(t) ? Number(t) : x ? Number(x[1]) : fromWord;
-    if (n !== undefined) return n;
+    if (n !== undefined) {
+      // "both", "a couple of", "a pair of" count the item only when it is the one item of the message ("both the tripod and the dslr" is two items)
+      if (PAIR_WORDS.has(t) && !o.single) return 1;
+      // "by 5, the tripod", "room 3 projector": a number that names a time or a place is not a count
+      const prev = before[i - 1]?.text;
+      if (prev !== undefined && NUMBER_NOT_COUNT_BEFORE.has(prev)) return 1;
+      return n;
+    }
     if (!QUANTITY_FILLER.has(t)) break;
     i--;
     hops++;

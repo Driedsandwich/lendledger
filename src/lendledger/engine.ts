@@ -115,10 +115,18 @@ interface ProposalUnit {
 function namesHolder(text: string, holder: string | null, sender: string | null, roster: RosterEntry[]): boolean {
   if (!holder || holder === sender) return false;
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(String.raw`\b${esc(holder)}\b`, "i").test(text)) return true;
+  // "after karthik", "once karthik is back": waiting for the holder is a queue request, not a claim about the holder's loan
+  const claim = (name: string) => {
+    for (const m of text.matchAll(new RegExp(String.raw`\b${esc(name)}\b`, "gi"))) {
+      const before = text.slice(Math.max(0, (m.index ?? 0) - 12), m.index ?? 0);
+      if (!/\b(?:after|once|when|until|till|before|behind)\s+$/i.test(before)) return true;
+    }
+    return false;
+  };
+  if (claim(holder)) return true;
   const first = holder.split(/\s+/)[0]!;
   const shared = roster.filter((r) => r.name.split(/\s+/)[0]!.toLowerCase() === first.toLowerCase()).length;
-  return first.length >= 3 && shared === 1 && new RegExp(String.raw`\b${esc(first)}\b`, "i").test(text);
+  return first.length >= 3 && shared === 1 && claim(first);
 }
 
 function union(text: string, quotes: Quote[]): Quote | null {
@@ -257,8 +265,14 @@ export class Engine {
     const intent = intentRes.intent;
     // A question in its own sentence beside an action ("dropped the scope back. also is the proj free sat?") is not part of the
     // action: items, condition and due time are read without it, and the question is answered beside the outcome.
-    const side = intentRes.side_questions ?? [];
-    const act = side.length > 0 ? maskRanges(own, side) : own;
+    let side = intentRes.side_questions ?? [];
+    let act = side.length > 0 ? maskRanges(own, side) : own;
+    // "is the dslr free sat? need it for a shoot": when the action sentence names nothing, a borrow keeps the whole text (the item
+    // is the one the question names). A return or a damage report must not take its item from the question: that is asked or escalated.
+    if (side.length > 0 && intent === "borrow_request" && resolveItems(act, this.index).mentions.length === 0) {
+      side = [];
+      act = own;
+    }
     const intentUnclear = intent === "other" && intentRes.rule === "rules_disagree";
 
     // ---- D2 items ----
@@ -316,7 +330,7 @@ export class Engine {
 
       // ---- D5 gate ----
       const confidence = Math.min(d1.confidence, mention ? mention.margin : 1, cond ? cond.confidence : 1);
-      const quantity = mention && item ? { requested: requestedQuantity(act, mention.quote.start, mention.quote.end), units: item.units ?? 1 } : undefined;
+      const quantity = mention && item ? { requested: requestedQuantity(act, mention.quote.start, mention.quote.end, { single: resolution.mentions.length === 1 }), units: item.units ?? 1 } : undefined;
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,

@@ -32,10 +32,14 @@ const PATTERNS: Pattern[] = [
 const FUTURE_BEFORE = /(?:'ll|\bwill|\bshall|\bgonna|\bgoing to|\bto|\bpls|\bplease|\bkindly|\bcan|\bcould|\bwould|\bshould|\bmust|\bdon'?t|\bdo not)\s+(?:\w+\s+){0,2}$/i;
 const FUTURE_AFTER_HINGLISH = /^\s*(?:dunga|dungi|denge|dunge|karunga|karungi|karenge|karege)\b/i;
 // A negation just before the word ("no need", "don't need", "didn't take", "haven't returned").
-const NEGATION_BEFORE = /\b(?:don'?t|doesn'?t|didn'?t|do not|does not|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|won'?t|will not|wouldn'?t|can'?t|cannot|couldn'?t|no|not|nahi|nahin|never)\s+(?:\w+\s+)?$/i;
+// Only a small adverb may sit between the negation and the word ("don't really need", "haven't yet returned"): "no worries returned the
+// scope" and "it's not damaged, returned it" are not negations of the return.
+const NEGATION_BEFORE = /\b(?:don'?t|doesn'?t|didn'?t|do not|does not|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|won'?t|will not|wouldn'?t|can'?t|cannot|couldn'?t|no|not|nahi|nahin|never)\s+(?:(?:yet|even|ever|really|still|actually|properly|fully|just|also|so)\s+)?$/i;
 // The two kinds that are a statement about an event rather than a request: it did not happen, or the sender will do it later.
 // ("don't need" and "no need" are neither: they are just not a request, and nothing needs to be asked.)
-const DENIAL_BEFORE = /\b(?:didn'?t|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|never)\s+(?:\w+\s+)?$/i;
+const DENIAL_BEFORE = /\b(?:didn'?t|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|never)\s+(?:(?:yet|even|ever|really|still|actually|properly|fully|just|also|so)\s+)?$/i;
+// "not returned yet" is a denial of a return; "do not need" must stay a plain non-request, so a bare "not" counts only before a return word
+const DENIAL_RETURN_BEFORE = /\b(?:not|nahi|nahin)\s+(?:(?:yet|even|ever|really|still|actually|properly|fully|just|also|so)\s+)?$/i;
 const PROMISE_BEFORE = /(?:'ll|\bwill|\bshall|\bgonna|\bgoing to|\bwanna)\s+(?:\w+\s+){0,2}$/i;
 
 export interface IntentResult {
@@ -84,7 +88,7 @@ export function classifyIntent(raw: string): IntentResult {
         continue;
       }
       if (p.negationGuard && NEGATION_BEFORE.test(before)) {
-        if (!guarded && DENIAL_BEFORE.test(before)) guarded = { kind: "denied", quote: quoteOf(text, start, end) };
+        if (!guarded && (DENIAL_BEFORE.test(before) || (p.intent === "return" && DENIAL_RETURN_BEFORE.test(before)))) guarded = { kind: "denied", quote: quoteOf(text, start, end) };
         continue;
       }
       if (!hits.has(p.intent)) hits.set(p.intent, quoteOf(text, start, end));

@@ -309,3 +309,59 @@ test("an angry emoticon at the start of a line is not a quote, and 'approve my r
   assert.equal(b.r!.d.D1_intent, "borrow_request");
   assert.equal(b.r!.d.D5_gate, "escalate_to_officer", "same reading as the fixed case A13: a borrow with approval words needs the officer");
 });
+
+// ------------------------------------------------------------------ inputs the baseline read correctly that my first versions of the rules broke
+test("a question about the item beside a borrow that names no item keeps the borrow on that item (it was apply before the side-question rule)", async () => {
+  const { eng, r } = await one("is the dslr free sat? need it for a shoot", "Rahul S");
+  assert.equal(r!.d.D2_item, "I01");
+  assert.equal(r!.d.D5_gate, "apply");
+  assert.equal(eng.itemState("I01").holder, "Rahul S");
+  // a return does NOT take its item from a question beside it: the item is undecided and the officer decides
+  const ret = await one("dropped it back at the lab. also is the proj free sat?", "Karthik Reddy");
+  assert.equal(ret.r!.d.D2_item, null);
+  assert.equal(ret.r!.d.D5_gate, "escalate_to_officer");
+  assert.equal(ret.r!.policy_row, "R20-escalate-return-item-unresolved");
+});
+
+test("counts: 'both' beside two items, a time or a place before the number, and a number in a time phrase are not a quantity of the item", async () => {
+  for (const text of ["need both the tripod and the dslr", "need it by 5, the tripod", "need the tripod at 5 tomorrow", "need the tripod for 2 days", "need the projector from room 3", "need 2 tripods and the dslr".replace("2 ", "1 ")]) {
+    const { r } = await one(text, "Rahul S");
+    assert.notEqual(r!.policy_row, "R12-ask-quantity-exceeds-stock", text);
+    assert.equal(r!.d.D5_gate, "apply", text);
+  }
+  // still asked: a real count beside another item
+  const two = await one("need 2 tripods and the dslr", "Rahul S");
+  assert.equal(two.r!.d.D5_gate, "ask_clarifying_question");
+  assert.equal(two.eng.ledger.allEvents().length, 0, "nothing is lent when one of the items is over the stock");
+});
+
+test("a negation that is not next to the word does not cancel a return or a request", async () => {
+  for (const text of ["no worries returned the scope, all good", "its not damaged, returned the scope", "not sure why but returned the scope"]) {
+    const { r } = await one(text, "Karthik Reddy");
+    assert.equal(r!.d.D1_intent, "return", text);
+  }
+  const b = await one("no worries need the tripod tmrw", "Rahul S");
+  assert.equal(b.r!.d.D1_intent, "borrow_request");
+  // next to the word it still cancels, with a small adverb allowed
+  for (const text of ["haven't yet returned the scope", "didn't really take the tripod"]) {
+    const { r } = await one(text, "Karthik Reddy");
+    assert.equal(r!.d.D1_intent, "other", text);
+  }
+});
+
+test("a catalog id counts as a written-out reference only when it is a code (letters and digits): ids like 1 or 2 are ordinary tokens", async () => {
+  const numeric = CATALOG.map((c, i) => ({ ...c, id: String(i + 1) }));
+  const { r } = await one("need the tripod for 2 days", "Rahul S", await engine(numeric));
+  assert.equal(r!.d.D2_item, "3", "the tripod (third entry), not item 2 because of the word '2'");
+});
+
+test("'not returned yet' is a denial that is asked about; 'do not need' stays a quiet non-request; waiting for the holder is a queue request, not a claim", async () => {
+  const a = await one("not returned yet", "Vikram Joshi");
+  assert.equal(a.r!.policy_row, "R06-ask-statement-not-an-event");
+  const b = await one("do not need the tripod now", "Vikram Joshi");
+  assert.equal(b.r!.outcome, "noop");
+  const c = await one("need the scope after karthik", "Vikram Joshi");
+  assert.equal(c.r!.policy_row, "R11-ask-borrow-on-loan");
+  const d = await one("need the scope once Karthik Reddy is done with it", "Vikram Joshi");
+  assert.equal(d.r!.policy_row, "R11-ask-borrow-on-loan");
+});
