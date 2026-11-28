@@ -1,0 +1,77 @@
+/* Gear Ledger · 点検札 */
+:root {
+  --background: #FCFAF5;
+  --surface: #F1EEE6;
+  --surface-strong: #E4DED1;
+  --border: #A29B8D;
+  --text: #211F1C;
+  --text-muted: #595247;
+  --accent: #263D5D;
+  --on-accent: #FFFFFF;
+  --success: #286239;
+  --on-success: #FFFFFF;
+  --danger: #912B2E;
+  --on-danger: #FFFFFF;
+  --warning: #A14516;
+  --on-warning: #FFFFFF;
+  --focus: #165E9D;
+  --decision-1: #006266;
+  --decision-2: #652D51;
+  --decision-3: #624800;
+}
+
+/* audit:contrast body normal --text --background */
+/* audit:contrast muted-copy normal --text-muted --background */
+/* audit:contrast on-accent normal --on-accent --accent */
+/* audit:contrast decision-1-mark nontext --decision-1 --surface */
+
+/* audit:ladder grayscale
+   --background --surface --surface-strong
+   --border --text-muted --text */
+
+/* audit:group decisions
+   --decision-1 --decision-2 --decision-3 */
+
+/* audit:group key-role-separation
+   --accent --success --decision-1 */
+
+/* audit:group negative-role-separation
+   --danger --decision-2 */
+
+/* audit:contrast body-on-surface normal --text --surface */
+/* audit:contrast muted-on-surface normal --text-muted --surface */
+/* audit:contrast body-on-surface-strong normal --text --surface-strong */
+/* audit:contrast muted-on-surface-strong normal --text-muted --surface-strong */
+/* audit:contrast on-success normal --on-success --success */
+/* audit:contrast on-danger normal --on-danger --danger */
+/* audit:contrast on-warning normal --on-warning --warning */
+/* audit:contrast review-count large --text --surface-strong */
+/* audit:contrast focus-on-background nontext --focus --background */
+/* audit:contrast accent-mark-on-background nontext --accent --background */
+/* audit:contrast success-mark-on-background nontext --success --background */
+/* audit:contrast danger-mark-on-background nontext --danger --background */
+/* audit:contrast warning-mark-on-background nontext --warning --background */
+/* audit:contrast decision-1-mark-on-background nontext --decision-1 --background */
+/* audit:contrast decision-2-mark-on-background nontext --decision-2 --background */
+/* audit:contrast decision-3-mark-on-background nontext --decision-3 --background */
+/* audit:contrast focus-on-surface nontext --focus --surface */
+/* audit:contrast accent-mark-on-surface nontext --accent --surface */
+/* audit:contrast success-mark-on-surface nontext --success --surface */
+/* audit:contrast danger-mark-on-surface nontext --danger --surface */
+/* audit:contrast warning-mark-on-surface nontext --warning --surface */
+/* audit:contrast decision-2-mark-on-surface nontext --decision-2 --surface */
+/* audit:contrast decision-3-mark-on-surface nontext --decision-3 --surface */
+/* audit:contrast focus-on-surface-strong nontext --focus --surface-strong */
+/* audit:contrast accent-mark-on-surface-strong nontext --accent --surface-strong */
+/* audit:contrast success-mark-on-surface-strong nontext --success --surface-strong */
+/* audit:contrast danger-mark-on-surface-strong nontext --danger --surface-strong */
+/* audit:contrast warning-mark-on-surface-strong nontext --warning --surface-strong */
+/* audit:contrast decision-1-mark-on-surface-strong nontext --decision-1 --surface-strong */
+/* audit:contrast decision-2-mark-on-surface-strong nontext --decision-2 --surface-strong */
+/* audit:contrast decision-3-mark-on-surface-strong nontext --decision-3 --surface-strong */
+
+/* audit:group review-role-separation
+   --warning --decision-3 */
+
+/* audit:group inventory-states
+   --success --danger --warning */
