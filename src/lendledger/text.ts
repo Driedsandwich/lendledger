@@ -9,7 +9,8 @@ export interface Tok {
 
 export function tokenize(s: string): Tok[] {
   const out: Tok[] = [];
-  for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
+  // snake_case identifiers ("set_status", "mark_all_available") are one token: they are names in code, not the words "set" and "status"
+  for (const m of s.matchAll(/[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)*/gu)) {
     const start = m.index ?? 0;
     out.push({ text: m[0].toLowerCase(), start, end: start + m[0].length });
   }

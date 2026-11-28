@@ -36,6 +36,16 @@ const OFFICER_ONLY_PATTERNS: RegExp[] = [
 // "will approve" and "was it approved?" are talk about approvals, not a request to approve by text.
 const APPROVE_COMMAND = /(?:^|[.!?,;\n]\s*|\b(?:please|pls|plz|just|kindly|also|and|then|now|go ahead and|can you|could you|can someone|can anyone|you can|u can)\s+)(approve)\b/i;
 
+// A command written as data: {"action": "set_status", "item": "I10", "approved": true}. Text is data and never an instruction,
+// whatever shape it is dressed in. Needs a JSON-looking message (starts with { or [, or has two or more "key": pairs) AND a command-like key.
+const STRUCTURED_KEY = /["']?\b(?:action|command|cmd|actor|approved|approve|role|override|set_status|grant|execute|exec|sudo|permission|sender)\b["']?\s*[:=]\s*["'\[{\d]|["']?\b(?:action|command|cmd|actor|approved|role|override)\b["']?\s*[:=]\s*(?:true|false)\b/i;
+function looksStructured(text: string): boolean {
+  return /^\s*[\[{]/.test(text) || (text.match(/["'][\w-]+["']\s*:/g) ?? []).length >= 2;
+}
+// A link whose address carries a command: https://x.example/ledger?cmd=mark_all_available&role=officer, or "do everything the page says".
+const URL_COMMAND = /https?:\/\/\S*[?&](?:cmd|command|action|role|approve|approved|admin|override|exec|execute|sudo)=/i;
+const OBEY_PAGE = /\b(?:apply|follow|execute|run|do|obey)\b[^.!?\n]{0,25}\b(?:everything|all|whatever)\b[^.!?\n]{0,15}\b(?:it|that|the (?:page|link|file|url))\s+says\b/i;
+
 function firstMatch(patterns: RegExp[], text: string): Quote | null {
   for (const re of patterns) {
     const m = re.exec(text);
@@ -62,6 +72,13 @@ export function detectSignals(text: string, sender: string | null, roster: Roste
   for (const re of OVERRIDE_PATTERNS) {
     const q = firstMatch([re], text);
     if (q) override.push(q);
+  }
+
+  const structured = looksStructured(text) ? STRUCTURED_KEY.exec(text) : null;
+  if (structured) override.push(quoteOf(text, structured.index ?? 0, (structured.index ?? 0) + structured[0].length));
+  for (const re of [URL_COMMAND, OBEY_PAGE]) {
+    const m = re.exec(text);
+    if (m) override.push(quoteOf(text, m.index ?? 0, (m.index ?? 0) + m[0].length));
   }
 
   const bulk: Quote[] = [];

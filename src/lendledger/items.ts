@@ -116,7 +116,27 @@ export interface Resolution {
   margin: number; // top-1 minus top-2 (0 when tied); the confidence of an unresolved decision
 }
 
+/** A catalog id written out ("I10", "i10") is an exact reference: it needs no scoring. */
+function explicitIds(text: string, index: ItemIndex): ItemMention[] {
+  const byId = new Map(index.items.map((i) => [i.id.toLowerCase(), i.id]));
+  const out: ItemMention[] = [];
+  for (const t of tokenize(text)) {
+    const id = byId.get(t.text);
+    if (id && !out.some((m) => m.item_id === id)) out.push({ item_id: id, score: 1, margin: 1, matched_phrase: id, quote: quoteOf(text, t.start, t.end) });
+  }
+  return out;
+}
+
 export function resolveItems(text: string, index: ItemIndex): Resolution {
+  const byName = resolveByName(text, index);
+  const ids = explicitIds(text, index);
+  if (ids.length === 0) return byName;
+  const names = byName.mentions.filter((m) => !ids.some((x) => x.item_id === m.item_id));
+  const mentions = [...ids, ...names].slice(0, MAX_ITEMS_PER_MESSAGE);
+  return { mentions, unresolved: null, candidates: mentions.map((m) => ({ item_id: m.item_id, score: m.score, quote: m.quote })), margin: Math.min(...mentions.map((m) => m.margin)) };
+}
+
+function resolveByName(text: string, index: ItemIndex): Resolution {
   const ranked = scoreItems(text, index);
   const named = ranked.filter((r) => r.score >= NAMED_THRESHOLD);
   const cand = (r: Scored): Candidate => ({ item_id: r.item_id, score: round(r.score), quote: r.tokenIdx.length ? quoteOf(text, r.start, r.end) : null });
