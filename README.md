@@ -28,6 +28,20 @@ lendledger replay                                              # rebuild the sta
 
 The item catalog and roster are read from `--catalog` / `--roster`, else the state folder, else next to the input file (see `tests/samples/`).
 
+## Try it in a browser (demo page)
+
+`web/` is a static page that runs the same engine in your browser tab: no server, no key, no network request, LLM worker off. Paste a group-chat export or type a message as a club member, and see each decision (D1 to D5, with its kind and confidence), the ledger change or the hand-off to the officer. Switch "Post as" to the officer (Priya Nair) to Approve, Edit, Reject or Undo; for anyone else those buttons are replaced by "Officer only".
+
+```
+npm run build:web     # writes web/dist/ (index.html, app.js, style.css, palette.css; relative paths only)
+npm run serve:web     # optional: http://127.0.0.1:8137/ ; GitHub Pages needs no server
+```
+
+- The page is checked against the CLI: `web/test/parity.test.mjs` runs the single-message fixed cases through the page code and through `dist/cli.js ingest --dry-run --json` and requires identical decisions, ids, hand-off notes and ledger actions. `web/test/sha256.test.mjs` checks the page's own SHA-256 against Node's.
+- Writes to a real GitHub ledger happen only from the CLI with the owner's token (`--backend github`). The page keeps its ledger in memory; "Export ledger JSON" saves a copy to your computer.
+- Plan and first-sight fixes: `docs/UI_PLAN.md`. Screens at 1440 and 390 px: `docs/screens/`.
+- To publish: serve `web/dist/` with GitHub Pages. The root `.gitignore` ignores `dist/` (so `web/dist/` is not committed); build it in a Pages workflow, or decide to commit it.
+
 ## Layout
 
 - `src/core/` — shared, product-free: decision log, append-only action ledger (idempotency keys, versions, compensating events, pending/recovery), policy-table gate, hand-off queue (approvals vs info flags), LLM worker interface (off by default), write backends (memory, file, GitHub REST).

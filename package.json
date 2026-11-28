@@ -15,7 +15,8 @@
     "build": "node scripts/build.mjs",
     "test": "npm run typecheck && npm run build && node --test \"dist-tests/*.test.js\" \"web/test/*.test.mjs\"",
     "lendledger": "node dist/cli.js",
-    "build:web": "node scripts/build_web.mjs"
+    "build:web": "node scripts/build_web.mjs",
+    "serve:web": "node scripts/serve_web.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

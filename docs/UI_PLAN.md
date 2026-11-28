@@ -42,3 +42,11 @@ What a judge must be able to do in the first minute: type or paste their own cha
 | (c) No legend for RULE / MATCHER / LLM and confidence | area 6, one legend line under each decisions table |
 | (d) Rahul S and Rahul Sharma look the same | areas 3, 6, 8: last 4 digits next to every name |
 | (e) Kinds shown as LLM in the sample | area 6: kind comes from the decision record; LLM is off |
+
+## As built (differences from the plan above)
+
+- The sample's top tabs "Ledger / Messages / Roster" and the "View ledger" button were not built as such: tabs that do nothing would mislead. The top bar has Ledger, Activity and How it decides; on a phone the tab bar is Timeline / Inventory / Roster / Activity / How it decides.
+- The roster is a column on a desktop and its own tab on a phone (the sample repeated it as chips under the composer).
+- The sample showed 4 people and 6 items; the page uses the owner's starter catalog (12 items) and roster (8 people).
+- Added: a "Use your own roster and catalog (JSON)" box inside Paste chat, so a judge's own names and items can be tried, and an "Other" filter so the counts add up to All.
+- The status line ("Processed 8 messages: ...") sits above the timeline, not under the composer.
