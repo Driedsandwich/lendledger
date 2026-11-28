@@ -412,16 +412,18 @@ for (const c of CASES) {
   results.push(await evaluateAll(c, run));
 }
 
-// Controls: the script must be able to fail.
+// Controls: the script must be able to fail. They always use the fixed cases A01 and A03, also when a held-out file is run.
+const FIXED_CASES = JSON.parse(readFileSync(fixed("cases.json"), "utf8")) as FixedCase[];
+const ctl = async (id: string) => runs.get(id) ?? (await runCase(FIXED_CASES.find((c) => c.id === id)!));
 const controlTampered = await (async () => {
-  const a01 = CASES.find((c) => c.id === "A01")!;
+  const a01 = FIXED_CASES.find((c) => c.id === "A01")!;
   const tampered: FixedCase = { ...a01, expected: { ...a01.expected, D5_gate: "escalate_to_officer", D2_item: "I09" } };
-  return (await evaluateAll(tampered, runs.get("A01")!)).verdict;
+  return (await evaluateAll(tampered, await ctl("A01"))).verdict;
 })();
 const controlWrongWorld = await (async () => {
   // run A01's checks against the world produced by A03 (nothing was lent): they must fail
-  const a01 = CASES.find((c) => c.id === "A01")!;
-  const wrong: Run = { ...runs.get("A03")!, c: a01 };
+  const a01 = FIXED_CASES.find((c) => c.id === "A01")!;
+  const wrong: Run = { ...(await ctl("A03")), c: a01 };
   const res = await evaluateAll(a01, wrong);
   return res.checks.filter((k) => k.kind === "must" && k.mark === "FAIL").length;
 })();
