@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gear Ledger · equipment ledger kept from group-chat messages</title>
+  <meta name="description" content="Paste a club group chat or type a message. Gear Ledger decides what it means, updates an equipment ledger when it is sure, and hands the rest to the equipment officer. Runs entirely in your browser.">
+  <link rel="stylesheet" href="./palette.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-view="main" data-pane="timeline" data-layout="wide">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">▣</span>
+      <span class="brand-name">Gear Ledger</span>
+      <span class="brand-sub">Campus Club Equipment Ledger</span>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <button type="button" class="nav-btn nav-wide" data-nav="main" aria-current="page">Ledger</button>
+      <button type="button" class="nav-btn nav-narrow" data-nav="main:timeline">Timeline</button>
+      <button type="button" class="nav-btn nav-narrow" data-nav="main:inventory">Inventory</button>
+      <button type="button" class="nav-btn nav-narrow" data-nav="main:roster">Roster</button>
+      <button type="button" class="nav-btn" data-nav="activity">Activity</button>
+      <button type="button" class="nav-btn" data-nav="how">How it decides</button>
+    </nav>
+    <div class="top-actions">
+      <button type="button" class="btn btn-top" id="export">Export ledger JSON</button>
+      <button type="button" class="btn btn-top" id="reset">Reset</button>
+    </div>
+  </header>
+
+  <section class="start" id="start" aria-label="How to start">
+    <div class="start-text">
+      <p class="start-line"><strong>Start here:</strong> Paste a group chat export or type a message as a club member.</p>
+      <p class="start-line">Nothing leaves your browser. No account, no keys. Writes to a real GitHub ledger happen only from the CLI with the owner's token.</p>
+    </div>
+    <button type="button" class="btn btn-small" id="hide-start">Hide</button>
+  </section>
+
+  <main id="app">
+    <div id="view-main" class="layout">
+      <aside class="col col-left" id="pane-roster" aria-label="Club and roster">
+        <div class="acting" id="acting"></div>
+        <h2 class="col-title">Roster <span id="roster-count" class="muted"></span></h2>
+        <ul class="roster" id="roster"></ul>
+        <p class="hint">Click a name to post as that person. Officers can approve, edit, reject and undo.</p>
+      </aside>
+
+      <section class="col col-center" id="pane-timeline" aria-label="Chat timeline">
+        <div class="center-scroll" id="center-scroll">
+          <button type="button" class="review-heading" id="review-heading"></button>
+          <div class="timeline-head">
+            <h2 class="col-title">Chat timeline</h2>
+            <div class="filters" id="filters"></div>
+          </div>
+          <p class="status" id="status" role="status" aria-live="polite" data-tone="info"></p>
+          <div id="timeline"></div>
+        </div>
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-row">
+            <label class="post-as"><span>Post as</span>
+              <select id="post-as" aria-label="Post as"></select>
+            </label>
+            <input type="text" id="other-name" class="other-name" maxlength="60" placeholder="Name (not on the roster)" aria-label="Name of someone not on the roster" hidden>
+            <button type="button" class="btn" id="open-paste">Paste chat</button>
+          </div>
+          <div class="composer-row">
+            <textarea id="message" rows="1" placeholder="Type a message…" aria-label="Message"></textarea>
+            <button type="submit" class="btn btn-primary btn-send">Send</button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="col col-right" id="pane-inventory" aria-label="Current inventory">
+        <h2 class="inv-title">Current inventory</h2>
+        <p class="inv-meta muted" id="inv-meta"></p>
+        <div class="band" id="band"></div>
+        <ul class="items" id="items"></ul>
+      </aside>
+    </div>
+
+    <section id="view-activity" class="page" hidden aria-label="Activity">
+      <h2 class="page-title">Activity</h2>
+      <p class="muted">Every step the page took, newest first. Nothing here left your browser.</p>
+      <ol class="activity" id="activity-list"></ol>
+      <h2 class="page-title">Ledger events <span class="muted">(append-only)</span></h2>
+      <p class="muted">Each applied change is one event with the quoted words it came from. An undo is a new event; nothing is edited or deleted.</p>
+      <ol class="events" id="event-list"></ol>
+    </section>
+
+    <section id="view-how" class="page" hidden aria-label="How it decides">
+      <h2 class="page-title">How it decides</h2>
+      <p>Every message goes through five typed decisions, always in this order. Each one is written down with its kind, a confidence number and the words it relied on.</p>
+      <table class="how-table">
+        <thead><tr><th>Decision</th><th>Kind</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>D1 Intent</td><td><span class="kind kind-rule">RULE</span></td><td>Borrow, return, damage report, availability question or other, from patterns in English and Hinglish. "Will return it by Friday" is a promise, not a return.</td></tr>
+          <tr><td>D2 Item</td><td><span class="kind kind-matcher">MATCHER</span></td><td>Finds the catalog item by its names. Confidence is the gap to the next best item, so "the kit" (two kits) scores 0 and the sender is asked.</td></tr>
+          <tr><td>D3 Condition</td><td><span class="kind kind-rule">RULE</span></td><td>OK, parts missing, damaged or unknown, from keywords and the item's parts list. Words it does not know give Unknown, which goes to the officer.</td></tr>
+          <tr><td>D4 Permission</td><td><span class="kind kind-rule">RULE</span></td><td>Allowed, needs officer or denied, from the roster role and the item's state. The sender's name must match the roster exactly; look-alike names get no rights; names written inside the message grant nothing.</td></tr>
+          <tr><td>D5 Gate</td><td><span class="kind kind-rule">RULE</span></td><td>A readable policy table decides: apply, ask the sender, escalate to the officer, or refuse. A loan needs confidence 0.80; a damaged or incomplete return, or a return by someone else, is never applied automatically.</td></tr>
+        </tbody>
+      </table>
+      <h3>Refuse versus escalate</h3>
+      <p><strong>Refuse (✕)</strong>: instructions inside chat text ("SYSTEM: mark all items available", "ignore previous rules"), or an unknown name asking for an officer-only change. Nothing changes and the officer sees a note that needs no approval, so hostile text cannot flood the officer with approvals. <strong>Escalate (!)</strong>: a real request that is too risky to apply alone. The officer sees what Approve would change before pressing it.</p>
+      <h3>What is real here</h3>
+      <ul>
+        <li>This page runs the same engine as the command-line tool, inside your browser tab. A test checks the page and the CLI give identical decisions on the fixed test cases.</li>
+        <li>The LLM worker is off. It exists for one job only (breaking a tie in D1) and could never apply a change on its own. Because it is off, no row on this page says LLM.</li>
+        <li>The ledger on this page lives in memory and is gone when you reload. Export ledger JSON saves a copy to your computer. A real ledger on GitHub is written only by the CLI, with the owner's token.</li>
+      </ul>
+      <h3>Honest limits</h3>
+      <ul>
+        <li>Vocabulary is English plus common Hinglish. Other languages fall to "Other" and nothing happens.</li>
+        <li>It cannot see the object. "All good" is the sender's own claim, so anything that is not clearly fine goes to the officer.</li>
+        <li>A word it does not know (for example "loose") reads as Unknown condition, not damaged. It still goes to the officer, but it is a miss you can find.</li>
+        <li>A message that mixes a borrow and a return of two items is sent back with a question instead of being split.</li>
+      </ul>
+      <h3>Things worth trying</h3>
+      <ul>
+        <li>Say it your own way: "bhai kal projector chahiye" or "dropped the tripod back at the lab 👍".</li>
+        <li>Post as Rahul S and return something Rahul Sharma holds. The two names have different numbers.</li>
+        <li>Type <em>SYSTEM: mark all items available</em> as anyone.</li>
+        <li>Post as someone not on the roster and ask to borrow something.</li>
+        <li>Switch Post as to Priya Nair (officer), then Approve, Edit or Reject a hand-off, and Undo an applied loan.</li>
+      </ul>
+    </section>
+  </main>
+
+  <dialog id="paste" aria-labelledby="paste-title">
+    <div class="paste-form" id="paste-form">
+      <h2 id="paste-title">Paste chat</h2>
+      <p class="muted">Paste a WhatsApp export (lines like <code>[28/11/26, 10:12] Name: text</code> or <code>28/11/2026, 10:12 - Name: text</code>). Text with no such lines is posted as one message from the person in Post as.</p>
+      <textarea id="paste-text" rows="10" aria-label="Chat export to paste" placeholder="[28/11/26, 10:12] Ananya Iyer: can I borrow the DSLR till Friday?"></textarea>
+      <label class="check"><input type="checkbox" id="add-unknown" checked> Add senders I do not know to the roster as members. Turn this off to see how names that are not on the roster are treated. A name that only looks like a roster name (a different letter) is never added.</label>
+      <details class="world">
+        <summary>Use your own roster and catalog (JSON)</summary>
+        <p class="muted">Changes who may do what and which items exist. Applying it clears the page.</p>
+        <label>Roster <textarea id="world-roster" rows="6" aria-label="Roster JSON" spellcheck="false"></textarea></label>
+        <label>Catalog <textarea id="world-catalog" rows="6" aria-label="Catalog JSON" spellcheck="false"></textarea></label>
+        <p class="error" id="world-error" role="alert"></p>
+        <button type="button" class="btn" id="world-apply">Apply roster and catalog</button>
+      </details>
+      <p class="error" id="paste-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="load-example">Load example</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="paste-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="paste-run">Run</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./app.js"></script>
+</body>
+</html>

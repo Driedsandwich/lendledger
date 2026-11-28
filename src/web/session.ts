@@ -294,6 +294,12 @@ export class Session {
     return e.result.actions.filter((a) => events.some((ev) => ev.compensates === a.id)).map((a) => a.id);
   }
 
+  /** Which of these action ids already have a compensating event. */
+  compensated(ids: string[]): string[] {
+    const events = this.engine.ledger.allEvents();
+    return ids.filter((a) => events.some((ev) => ev.compensates === a));
+  }
+
   approvedActionIds(e: MessageEntry): string[] {
     return this.handoffOf(e)?.resolved?.action_ids ?? [];
   }
