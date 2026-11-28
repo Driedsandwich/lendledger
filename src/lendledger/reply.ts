@@ -28,7 +28,7 @@ export function replyRefuse(kind: "injection" | "approval" | "unmatched" | "over
   return { text: `Nothing was changed. ${why} The officer has been shown a note; no approval is needed.`, claims_action_ids: [], basis: "no_write" };
 }
 
-export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "intent_unclear" | "low_confidence" | "quantity"; requested?: number; units?: number; candidates?: CatalogItem[]; onLoanTo?: string | null; item?: CatalogItem }): Reply {
+export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "intent_unclear" | "low_confidence" | "quantity" | "not_done"; what?: "promise" | "denied" | "possible_return"; quote?: string; requested?: number; units?: number; candidates?: CatalogItem[]; onLoanTo?: string | null; item?: CatalogItem }): Reply {
   let body: string;
   switch (opts.kind) {
     case "item_unclear":
@@ -42,6 +42,14 @@ export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "inte
       break;
     case "intent_unclear":
       body = "I could not tell whether you want to borrow, return or report something. Could you say which?";
+      break;
+    case "not_done":
+      body =
+        opts.what === "promise"
+          ? `I read "${opts.quote}" as something you will do, not something already done. Please post here when it is actually back.`
+          : opts.what === "denied"
+            ? `I read "${opts.quote}" as something that did not happen. If you want a loan or a return recorded, say so plainly.`
+            : `Did you return it? "${opts.quote}" does not say so clearly. Say "returned the <item>" and whether everything is there.`;
       break;
     case "quantity":
       body = `${opts.item ? label(opts.item) : "That item"} is one entry for ${opts.units ?? 1} unit${(opts.units ?? 1) === 1 ? "" : "s"}, and you asked for ${opts.requested}. Is ${opts.units ?? 1} enough? If you need more, ask the officer.`;

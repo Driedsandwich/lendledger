@@ -22,14 +22,14 @@ import {
 } from "../core";
 import { assessCondition, type ConditionResult } from "./condition";
 import { decideGate, mostRestrictive, type GateResult } from "./gate";
-import { classifyIntent, type IntentResult } from "./intent";
+import { classifyIntent, weakReturn, type IntentResult } from "./intent";
 import { buildIndex, requestedQuantity, resolveItems, type ItemIndex, type ItemMention, type Resolution } from "./items";
 import { decidePermission, matchRoster, worstPermission, type PermissionResult } from "./permission";
 import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, type PlannedChange } from "./plan";
 import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
 import { detectSignals } from "./safety";
 import { parseExport } from "./parse";
-import { maskQuoted, quoteOf, scriptsIn, skeleton } from "./text";
+import { clauseAround, maskQuoted, quoteOf, scriptsIn, skeleton } from "./text";
 import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemState, LoanState, Permission, RosterEntry } from "./types";
 
 export const DEFAULT_MAX_TEXT = 4000;
@@ -81,6 +81,11 @@ export interface ProcessResult {
   handoff: HandoffEntry[];
   reply: Reply;
   commit_results: CommitResult[];
+}
+
+interface NonEvent {
+  what: "promise" | "denied" | "possible_return";
+  quote: Quote;
 }
 
 interface Unit {
@@ -248,6 +253,10 @@ export class Engine {
     if (skipD2) resolution = { mentions: [], unresolved: "no_item_named", candidates: [], margin: 0 };
     else resolution = resolveItems(own, this.index);
 
+    // "Will return it tomorrow", "I didn't take it", "left the tripod at the lab": the sender said something about an event
+    // but no request or report we can act on. Say so and ask, instead of dropping the line without a word.
+    const weak = intent === "other" && !intentRes.guarded && intentRes.fired.length === 0 && !instructionLike && resolution.mentions.length > 0 ? weakReturn(own) : null;
+    const nonEvent: NonEvent | null = intent !== "other" ? null : intentRes.guarded ? { what: intentRes.guarded.kind, quote: intentRes.guarded.quote } : weak ? { what: "possible_return", quote: weak } : null;
     const units: Unit[] = [];
     const allDecisions: Decision[] = [d1];
     const slots: (ItemMention | null)[] = resolution.mentions.length > 0 ? resolution.mentions : [null];
@@ -296,7 +305,7 @@ export class Engine {
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,
-        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, quantity,
+        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, non_event: nonEvent !== null, quantity,
       });
       const d5 = makeDecision({
         type: "D5_gate", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
@@ -319,7 +328,7 @@ export class Engine {
     const partial = { ...base, decisions: allDecisions, d, policy_row: overall.policy_row };
 
     // ---- act ----
-    const ctx = { msg, own, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, approveByText, oversize, allDecisions };
+    const ctx = { msg, own, nonEvent, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, approveByText, oversize, allDecisions };
     let result: ProcessResult;
     switch (overall.gate) {
       case "refuse":
@@ -385,7 +394,8 @@ export class Engine {
   private doAsk(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
     const first = c.units.find((u) => u.gate.gate === "ask_clarifying_question")!;
     let reply: Reply;
-    if (first.gate.policy_row === "R12-ask-quantity-exceeds-stock") reply = replyAsk({ kind: "quantity", item: first.item!, requested: first.quantity!.requested, units: first.quantity!.units });
+    if (first.gate.policy_row === "R06-ask-statement-not-an-event" && c.nonEvent) reply = replyAsk({ kind: "not_done", what: c.nonEvent.what, quote: clauseAround(c.own, c.nonEvent.quote.start).text });
+    else if (first.gate.policy_row === "R12-ask-quantity-exceeds-stock") reply = replyAsk({ kind: "quantity", item: first.item!, requested: first.quantity!.requested, units: first.quantity!.units });
     else if (first.gate.policy_row === "R11-ask-borrow-on-loan") reply = replyAsk({ kind: "borrow_on_loan", item: first.item!, onLoanTo: first.state?.holder });
     else if (first.gate.policy_row === "R05-ask-intent-unclear") reply = replyAsk({ kind: "intent_unclear" });
     else if (first.gate.flags.includes("item_unresolved")) reply = replyAsk({ kind: "item_unclear", candidates: c.resolution.candidates.map((x) => this.item(x.item_id)) });
@@ -616,6 +626,7 @@ export class Engine {
 interface Ctx {
   msg: ChatMessage;
   own: string; // the message with quoted lines blanked
+  nonEvent: NonEvent | null;
   at: string;
   units: Unit[];
   overall: GateResult;

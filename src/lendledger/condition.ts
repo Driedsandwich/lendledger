@@ -4,10 +4,11 @@
 import type { Quote } from "../core";
 import { clauseAround, quoteOf, stem, tokenSimilarity, tokenize } from "./text";
 import type { CatalogItem, Condition } from "./types";
+import { DAMAGE_SOURCE } from "./words";
 
-const DAMAGE = /\b(?:broken|broke|damaged?|cracked|smashed|dented|not working|stopped working|doesn'?t work|isn'?t working|faulty|kharab|toot (?:gaya|gayi)|tut gaya)\b/gi;
+const DAMAGE = new RegExp(String.raw`\b(?:${DAMAGE_SOURCE})\b`, "gi");
 const MISSING = /\b(?:missing|lost|misplaced|can'?t find|cannot find|couldn'?t find|nahi mil\w*|gum ho\w*)\b/gi;
-const ALL_FINE = /\b(?:all (?:good|ok|okay|fine|present|there|intact|complete|working|parts present)|everything (?:is )?(?:ok|okay|good|fine|present|there|intact|included)|complete|nothing (?:is )?missing|no (?:issues?|damage|problems?)|sab (?:theek|thik|sahi))\b/gi;
+const ALL_FINE = /\b(?:all (?:good|ok|okay|fine|present|there|intact|complete|working|parts present)|everything(?:\s+is|'s|’s)?\s+(?:ok|okay|good|fine|present|there|intact|included|complete|working)|it(?:'s|’s| is) all (?:good|ok|okay|fine|there)|complete|nothing (?:is )?missing|no (?:issues?|damage|problems?)|sab (?:theek|thik|sahi))\b/gi;
 const NEGATED_BEFORE = /\b(?:no|not|nothing|without|zero|never|nahi)\s+(?:\w+\s+)?$/i;
 
 export interface ConditionResult {

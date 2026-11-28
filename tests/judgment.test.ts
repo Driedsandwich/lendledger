@@ -106,3 +106,78 @@ test("a catalog entry that says it stands for 2 units lets 2 through and still s
   assert.equal(no.r!.d.D5_gate, "ask_clarifying_question");
   assert.match(no.r!.reply.text, /2 units/);
 });
+
+// ------------------------------------------------------------------ promises, denials and "back" phrases (H09, H10, H12-return, silent miss)
+test("a denial or a promise is a statement, not a request: nothing is written and the sender is asked", async () => {
+  const cases: [string, string, string][] = [
+    ["Rahul Sharma", "I didn't take the mic, pls check with Vikram", "denied"],
+    ["Rahul Sharma", "didnt borrow the tripod", "denied"],
+    ["Meera Patel", "I never returned the arduino", "denied"],
+    ["Karthik Reddy", "will return the scope tmrw, sorry for the delay", "promise"],
+    ["Karthik Reddy", "wapas kar dunga scope", "promise"],
+    ["Karthik Reddy", "gonna return the scope monday", "promise"],
+  ];
+  for (const [who, text] of cases) {
+    const { eng, r } = await one(text, who);
+    assert.equal(r!.d.D1_intent, "other", text);
+    assert.equal(r!.d.D5_gate, "ask_clarifying_question", text);
+    assert.equal(r!.policy_row, "R06-ask-statement-not-an-event", text);
+    assert.equal(events(eng), 0, text);
+    assert.equal(eng.queue.approvalsWaiting(), 0, text);
+  }
+  // the same words inside a real request keep the request ("Will return it by Friday" is part of a borrow)
+  const b = await one("need the tripod, will return it fri", "Ananya Iyer");
+  assert.equal(b.r!.d.D1_intent, "borrow_request");
+  assert.equal(b.r!.d.D5_gate, "apply");
+});
+
+test("'no need' and 'don't need' are not a request and are not asked about either", async () => {
+  for (const text of ["no need for the tripod", "don't need the tripod anymore", "thanks, the lights are fine"]) {
+    const { r } = await one(text, "Rahul Sharma");
+    assert.equal(r!.d.D5_gate, "apply", text);
+    assert.equal(r!.outcome, "noop", text);
+  }
+});
+
+test("a moved-back phrase is a return even without the word 'return'; a place with no verb of leaving is not", async () => {
+  for (const text of ["dropped the scope back at the lab", "put the scope back on the shelf", "gave the scope back to Priya", "left the scope in the lab"]) {
+    const { eng, r } = await one(text, "Karthik Reddy");
+    assert.equal(r!.d.D1_intent, "return", text);
+    assert.equal(r!.d.D3_condition, "unknown", text);
+    assert.equal(r!.d.D5_gate, "escalate_to_officer", text);
+    assert.equal(eng.itemState("I09").status, "on_loan", `${text}: the item is never shown as free before the officer decides`);
+    assert.equal(eng.queue.approvalsWaiting(), 1, text);
+  }
+  const { r } = await one("the scope will be back in the lab tomorrow", "Karthik Reddy");
+  assert.notEqual(r!.d.D1_intent, "return");
+});
+
+test("a leaving word that is not clearly a return, next to an item, is asked about instead of dropped", async () => {
+  const { eng, r } = await one("left the tripod near the door", "Rahul S");
+  assert.equal(r!.d.D5_gate, "ask_clarifying_question");
+  assert.match(r!.reply.text, /Did you return it/);
+  assert.equal(events(eng), 0);
+  // no item named: nothing to ask about
+  const none = await one("left early today, thanks all", "Rahul S");
+  assert.equal(none.r!.outcome, "noop");
+});
+
+test("part-failure words are damage: loose, wobbly, bent, torn, came off", async () => {
+  for (const text of ["returned the tripod, one leg is loose", "returned the tripod, a bit wobbly", "returned the tripod, the plate came off", "returned the tripod. strap torn", "returned the tripod, one leg bent"]) {
+    const { r } = await one(text, "Rahul S");
+    assert.equal(r!.d.D3_condition, "damaged", text);
+    assert.equal(r!.d.D5_gate, "escalate_to_officer", text);
+  }
+  // not damaged: negated, or no such word
+  for (const text of ["returned the tripod, nothing is loose", "returned the tripod, no damage"]) {
+    const { r } = await one(text, "Rahul S");
+    assert.notEqual(r!.d.D3_condition, "damaged", text);
+  }
+});
+
+test("'everything's there' and 'it's all good' say the return is complete", async () => {
+  for (const text of ["returned the shotgun mic, everything's there", "returned the shotgun mic, it’s all good", "returned the shotgun mic. everything is fine"]) {
+    const { r } = await one(text, "Ananya Iyer");
+    assert.equal(r!.d.D3_condition, "ok", text);
+  }
+});

@@ -18,6 +18,7 @@ export interface GateContext {
   unmatched_officer_only: boolean;
   oversize: boolean;
   intent_unclear: boolean;
+  non_event: boolean; // intent is "other" but the text says something about an event (a promise, a denial, "left it at the lab")
   /** borrow only: how many the sender named and how many units the catalog entry stands for */
   quantity?: { requested: number; units: number };
 }
@@ -43,7 +44,7 @@ export function flagsOf(c: GateContext): string[] {
   if (c.out_of_scope) f.push("out_of_scope_request");
   if (c.unmatched_officer_only) f.push("unmatched_sender_officer_only");
   if (c.oversize) f.push("oversize_text");
-  if (c.intent === "other") f.push(c.intent_unclear ? "intent_unclear" : "no_action_intent");
+  if (c.intent === "other") f.push(c.intent_unclear ? "intent_unclear" : c.non_event ? "statement_not_an_event" : "no_action_intent");
   if (c.intent !== "other" && !c.item) f.push("item_unresolved");
   if (c.intent === "return") f.push("closes_loan");
   if (c.intent === "borrow_request" && c.item?.status === "on_loan") f.push("conflict_borrow_on_loan");

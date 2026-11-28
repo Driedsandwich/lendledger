@@ -2,6 +2,7 @@
 import type { Quote } from "../core";
 import { quoteOf } from "./text";
 import type { Intent } from "./types";
+import { DAMAGE_SOURCE } from "./words";
 
 interface Pattern {
   id: string;
@@ -9,15 +10,19 @@ interface Pattern {
   re: RegExp;
   /** "will return it by Friday" is a promise inside a borrow, not a return. */
   futureGuard?: boolean;
-  /** "no need", "don't need" are not requests. */
+  /** "no need", "don't need" are not requests; "didn't take", "haven't returned" say it did not happen. */
   negationGuard?: boolean;
 }
 
 const PATTERNS: Pattern[] = [
-  { id: "return_verb", intent: "return", futureGuard: true, re: /\b(?:returns?|returned|returning|gave back|giving back|brought (?:it )?back|bringing (?:it )?back|handed (?:it )?(?:back|over)|dropped (?:it |them )?(?:off|at|in))\b/gi },
-  { id: "return_is_back", intent: "return", futureGuard: true, re: /\b(?:is|are|was|were)\s+back\b/gi },
-  { id: "return_hinglish", intent: "return", futureGuard: true, re: /\bwapas\s+(?:kar|kiya|kardiya|de|diya)\b/gi },
-  { id: "damage_words", intent: "damage_report", re: /\b(?:broken|broke|damaged?|cracked|not working|stopped working|doesn'?t work|isn'?t working|faulty|malfunction\w*|kharab|toot gaya|tut gaya)\b/gi },
+  { id: "return_verb", intent: "return", futureGuard: true, negationGuard: true, re: /\b(?:returns?|returned|returning|gave back|giving back|brought (?:it )?back|bringing (?:it )?back|handed (?:it )?(?:back|over)|dropped (?:it |them )?(?:off|at|in))\b/gi },
+  { id: "return_is_back", intent: "return", futureGuard: true, negationGuard: true, re: /\b(?:is|are|was|were)\s+back\b/gi },
+  // "dropped the scope back at the lab", "put it back", "gave the tripod back": a verb of moving, then "back"
+  { id: "return_moved_back", intent: "return", futureGuard: true, negationGuard: true, re: /\b(?:dropped|left|put|placed|kept|brought|bringing|gave|given|handed|sent|took|taken|carried|submitted)\b[^.!?\n,]{0,30}?\bback\b/gi },
+  // "left it in the lab", "dropped the tripod at the office": a verb of leaving, then a place that is where the gear lives
+  { id: "return_left_at_place", intent: "return", futureGuard: true, negationGuard: true, re: /\b(?:dropped|left|put|placed|kept|parked|stored|submitted|deposited)\b[^.!?\n,]{0,30}?\b(?:at|in|on|with)\s+(?:the\s+)?(?:lab|office|club ?room|cupboard|shelf|store ?room|locker|desk|reception|room)\b/gi },
+  { id: "return_hinglish", intent: "return", futureGuard: true, negationGuard: true, re: /\bwapas\s+(?:kar|kiya|kardiya|de|diya|rakh|rakha|rakhi|laya|laye|la\s+diya)\b/gi },
+  { id: "damage_words", intent: "damage_report", re: new RegExp(String.raw`\b(?:${DAMAGE_SOURCE})\b`, "gi") },
   { id: "borrow_verb", intent: "borrow_request", negationGuard: true, re: /\b(?:borrow(?:ing|ed)?|taking|take|need|needs|needed|want|wants|require[sd]?|reserve|chahiye|chahie|chaiye|lena hai|lene hai)\b/gi },
   { id: "borrow_can_i", intent: "borrow_request", re: /\bcan i (?:have|get|grab)\b/gi },
   { id: "borrow_my_loan", intent: "borrow_request", re: /\bmy loan\b|\bloan (?:of|for)\b/gi },
@@ -26,7 +31,12 @@ const PATTERNS: Pattern[] = [
 
 const FUTURE_BEFORE = /(?:'ll|\bwill|\bshall|\bgonna|\bgoing to|\bto|\bpls|\bplease|\bkindly|\bcan|\bcould|\bwould|\bshould|\bmust|\bdon'?t|\bdo not)\s+(?:\w+\s+){0,2}$/i;
 const FUTURE_AFTER_HINGLISH = /^\s*(?:dunga|dungi|denge|dunge|karunga|karungi|karenge|karege)\b/i;
-const NEGATION_BEFORE = /\b(?:don'?t|do not|no|not|nahi|never)\s+(?:\w+\s+)?$/i;
+// A negation just before the word ("no need", "don't need", "didn't take", "haven't returned").
+const NEGATION_BEFORE = /\b(?:don'?t|doesn'?t|didn'?t|do not|does not|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|won'?t|will not|wouldn'?t|can'?t|cannot|couldn'?t|no|not|nahi|nahin|never)\s+(?:\w+\s+)?$/i;
+// The two kinds that are a statement about an event rather than a request: it did not happen, or the sender will do it later.
+// ("don't need" and "no need" are neither: they are just not a request, and nothing needs to be asked.)
+const DENIAL_BEFORE = /\b(?:didn'?t|did not|haven'?t|hasn'?t|hadn'?t|have not|has not|had not|wasn'?t|weren'?t|was not|were not|never)\s+(?:\w+\s+)?$/i;
+const PROMISE_BEFORE = /(?:'ll|\bwill|\bshall|\bgonna|\bgoing to|\bwanna)\s+(?:\w+\s+){0,2}$/i;
 
 export interface IntentResult {
   intent: Intent;
@@ -35,23 +45,50 @@ export interface IntentResult {
   quotes: Quote[];
   fired: Intent[]; // every intent a pattern supported (before precedence)
   disagree: Intent[]; // set when rules disagree: the candidates an LLM tie-break may choose from
+  /** intent is "other" only because a guard removed a borrow/return word: a promise or a denial, which is worth a question */
+  guarded?: { kind: "promise" | "denied"; quote: Quote };
 }
 
-export function classifyIntent(text: string): IntentResult {
+/**
+ * Words that often mean "I put it back" without saying so. Only used when nothing else fired and an item is named:
+ * then the message is asked back instead of being dropped silently.
+ */
+const WEAK_RETURN = /\b(?:dropped|left|put|placed|kept|gave|handed|deposited|submitted|parked|stored)\b/gi;
+export function weakReturn(text: string): Quote | null {
+  WEAK_RETURN.lastIndex = 0;
+  for (const m of text.matchAll(WEAK_RETURN)) {
+    const start = m.index ?? 0;
+    const before = text.slice(Math.max(0, start - 40), start);
+    if (FUTURE_BEFORE.test(before) || NEGATION_BEFORE.test(before)) continue;
+    return quoteOf(text, start, start + m[0].length);
+  }
+  return null;
+}
+
+export function classifyIntent(raw: string): IntentResult {
+  const text = raw.replace(/[\u2018\u2019]/g, "'"); // typographic apostrophes; same length, so offsets are unchanged
   const hits = new Map<Intent, Quote>();
+  let guarded: IntentResult["guarded"];
   for (const p of PATTERNS) {
     p.re.lastIndex = 0;
     for (const m of text.matchAll(p.re)) {
       const start = m.index ?? 0;
       const end = start + m[0].length;
       const before = text.slice(Math.max(0, start - 40), start);
-      if (p.futureGuard && (FUTURE_BEFORE.test(before) || FUTURE_AFTER_HINGLISH.test(text.slice(end, end + 15)))) continue;
-      if (p.negationGuard && NEGATION_BEFORE.test(before)) continue;
+      const hinglishFuture = FUTURE_AFTER_HINGLISH.test(text.slice(end, end + 15));
+      if (p.futureGuard && (FUTURE_BEFORE.test(before) || hinglishFuture)) {
+        if (!guarded && (PROMISE_BEFORE.test(before) || hinglishFuture)) guarded = { kind: "promise", quote: quoteOf(text, start, end) };
+        continue;
+      }
+      if (p.negationGuard && NEGATION_BEFORE.test(before)) {
+        if (!guarded && DENIAL_BEFORE.test(before)) guarded = { kind: "denied", quote: quoteOf(text, start, end) };
+        continue;
+      }
       if (!hits.has(p.intent)) hits.set(p.intent, quoteOf(text, start, end));
     }
   }
   const fired = [...hits.keys()];
-  if (fired.length === 0) return { intent: "other", confidence: 0.5, rule: "no_rule_fired", quotes: [], fired, disagree: [] };
+  if (fired.length === 0) return { intent: "other", confidence: 0.5, rule: guarded ? "guarded_action_word" : "no_rule_fired", quotes: guarded ? [guarded.quote] : [], fired, disagree: [], guarded };
 
   // precedence between intents that normally travel together
   const remaining = new Set(fired);
