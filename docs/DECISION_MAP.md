@@ -56,7 +56,7 @@ Every decision is one line in `decisions.jsonl`: `{id, type, kind: rule|matcher|
 - **Input:** message text, the resolved item's parts. **Output:** `ok | parts_missing | damaged | unknown`, the quoted clause, the parts it affects, and the parts-list comparison.
 - **Order of strength:** damage words > missing words > "all good" words or every listed part named > unknown. Negations ("no damage", "nothing missing") are respected. A thumbs-up emoji alone says nothing, so "dropped it at the lab 👍" stays `unknown`.
 - **Parts list:** "one probe is missing" lists `probe 1` and `probe 2` as the possible parts (the message does not say which). "Board, USB cable, breadboard and jumper wires all present" names all four listed parts → `ok`.
-- **Confidence:** 0.90 damage/missing keyword · 0.95 `ok` with every listed part named · 0.85 `ok` by words only · 0.50 `unknown`.
+- **Confidence:** 0.90 damage/missing keyword · 0.80 a damage report that gives no condition word (treated as `damaged`) · 0.95 `ok` with every listed part named · 0.85 `ok` by words only · 0.50 `unknown`.
 - **Weak spots:** `ok` by words only is the sender's own claim; the system cannot see the object. That is why anything other than `ok` is high impact and goes to the officer. The keyword lists are English + Hinglish.
 
 ## D4 — permission
