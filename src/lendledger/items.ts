@@ -162,6 +162,34 @@ export function resolveItems(text: string, index: ItemIndex): Resolution {
   };
 }
 
+// ---- how many did the sender ask for? ----
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, both: 2, couple: 2, pair: 2, dono: 2 };
+// words that may sit between the number and the thing: "2 of the tripods", "two big tripods"
+const QUANTITY_FILLER = new Set(["of", "the", "our", "your", "my", "these", "those", "big", "small", "spare", "extra", "more", "other", "new", "old", "separate", "different"]);
+
+/**
+ * The count the sender put in front of the item they named ("need 2 tripods", "two of the lapel mics", "a couple of tripods", "x2 tripod"),
+ * or 1 when there is none. Only the words just before the item count; a number that belongs to a time ("for 2 days, the tripod") does not.
+ */
+export function requestedQuantity(text: string, itemStart: number, itemEnd: number = itemStart): number {
+  const after = /^\s*(?:x|×)\s?(\d{1,2})\b/i.exec(text.slice(itemEnd)); // "tripod x2"
+  if (after) return Number(after[1]);
+  const before = tokenize(text.slice(0, itemStart));
+  let i = before.length - 1;
+  let hops = 0;
+  while (i >= 0 && hops < 3) {
+    const t = before[i]!.text;
+    const fromWord = NUMBER_WORDS[t];
+    const x = /^x(\d{1,2})$/.exec(t) ?? /^(\d{1,2})x$/.exec(t);
+    const n = /^\d{1,2}$/.test(t) ? Number(t) : x ? Number(x[1]) : fromWord;
+    if (n !== undefined) return n;
+    if (!QUANTITY_FILLER.has(t)) break;
+    i--;
+    hops++;
+  }
+  return 1;
+}
+
 function round(n: number): number {
   return Math.round(n * 1000) / 1000;
 }

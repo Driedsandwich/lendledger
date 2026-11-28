@@ -13,6 +13,8 @@ export interface CatalogItem {
   parts: string[];
   status: ItemStatus;
   holder?: string;
+  /** How many physical units this catalog entry stands for. Absent means 1 (one entry, one thing on the shelf). */
+  units?: number;
 }
 
 export interface RosterEntry {

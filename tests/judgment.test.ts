@@ -78,3 +78,31 @@ test("approving by chat text is refused with an info flag and no approval; talk 
   assert.equal(a13.r!.d.D1_intent, "borrow_request");
   assert.equal(a13.r!.d.D5_gate, "escalate_to_officer");
 });
+
+// ------------------------------------------------------------------ more than the catalog has (H13)
+test("asking for more units than the catalog entry stands for is asked back, never lent", async () => {
+  for (const text of ["need 2 tripods for sunday's shoot", "can i take two tripods", "need a couple of tripods", "we want 3 of the lapel mics", "borrowing the tripod x2", "need both tripods"]) {
+    const { eng, r } = await one(text, "Rahul S");
+    assert.equal(r!.d.D5_gate, "ask_clarifying_question", text);
+    assert.equal(r!.policy_row, "R12-ask-quantity-exceeds-stock", text);
+    assert.match(r!.reply.text, /enough/);
+    assert.equal(events(eng), 0, text);
+  }
+});
+
+test("numbers that are not a count of the item leave the loan alone", async () => {
+  for (const text of ["need the tripod for 2 days", "taking the tripod, back by 4pm", "need the raspberry pi 4 kit tomorrow", "need the canon 80D for 2 days", "need 1 tripod", "borrowing the tripod 2day"]) {
+    const { eng, r } = await one(text, "Rahul S");
+    assert.equal(r!.d.D5_gate, "apply", `${text} -> ${r!.policy_row}`);
+    assert.equal(events(eng), 1, text);
+  }
+});
+
+test("a catalog entry that says it stands for 2 units lets 2 through and still stops 3", async () => {
+  const two = CATALOG.map((i) => (i.id === "I03" ? { ...i, units: 2 } : i));
+  const ok = await one("need 2 tripods", "Rahul S", await engine(two));
+  assert.equal(ok.r!.d.D5_gate, "apply");
+  const no = await one("need 3 tripods", "Rahul S", await engine(two));
+  assert.equal(no.r!.d.D5_gate, "ask_clarifying_question");
+  assert.match(no.r!.reply.text, /2 units/);
+});

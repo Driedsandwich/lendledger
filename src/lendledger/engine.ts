@@ -23,7 +23,7 @@ import {
 import { assessCondition, type ConditionResult } from "./condition";
 import { decideGate, mostRestrictive, type GateResult } from "./gate";
 import { classifyIntent, type IntentResult } from "./intent";
-import { buildIndex, resolveItems, type ItemIndex, type ItemMention, type Resolution } from "./items";
+import { buildIndex, requestedQuantity, resolveItems, type ItemIndex, type ItemMention, type Resolution } from "./items";
 import { decidePermission, matchRoster, worstPermission, type PermissionResult } from "./permission";
 import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, type PlannedChange } from "./plan";
 import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
@@ -94,6 +94,7 @@ interface Unit {
   d4: Decision;
   gate: GateResult;
   d5: Decision;
+  quantity?: { requested: number; units: number };
 }
 
 interface ProposalUnit {
@@ -291,17 +292,18 @@ export class Engine {
 
       // ---- D5 gate ----
       const confidence = Math.min(d1.confidence, mention ? mention.margin : 1, cond ? cond.confidence : 1);
+      const quantity = mention && item ? { requested: requestedQuantity(own, mention.quote.start, mention.quote.end), units: item.units ?? 1 } : undefined;
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,
-        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear,
+        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, quantity,
       });
       const d5 = makeDecision({
         type: "D5_gate", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
         facts: { impact: gate.impact, flags: gate.flags, permission: perm.permission, row: gate.description }, output: gate.gate, confidence, policy_row: gate.policy_row,
       });
       allDecisions.push(d5);
-      units.push({ mention, item, state, cond, d2, d3, perm, d4, gate, d5 });
+      units.push({ mention, item, state, cond, d2, d3, perm, d4, gate, d5, quantity });
     }
     for (const d of allDecisions) this.decisions.append(d);
 
@@ -383,7 +385,8 @@ export class Engine {
   private doAsk(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
     const first = c.units.find((u) => u.gate.gate === "ask_clarifying_question")!;
     let reply: Reply;
-    if (first.gate.policy_row === "R11-ask-borrow-on-loan") reply = replyAsk({ kind: "borrow_on_loan", item: first.item!, onLoanTo: first.state?.holder });
+    if (first.gate.policy_row === "R12-ask-quantity-exceeds-stock") reply = replyAsk({ kind: "quantity", item: first.item!, requested: first.quantity!.requested, units: first.quantity!.units });
+    else if (first.gate.policy_row === "R11-ask-borrow-on-loan") reply = replyAsk({ kind: "borrow_on_loan", item: first.item!, onLoanTo: first.state?.holder });
     else if (first.gate.policy_row === "R05-ask-intent-unclear") reply = replyAsk({ kind: "intent_unclear" });
     else if (first.gate.flags.includes("item_unresolved")) reply = replyAsk({ kind: "item_unclear", candidates: c.resolution.candidates.map((x) => this.item(x.item_id)) });
     else reply = replyAsk({ kind: "low_confidence" });

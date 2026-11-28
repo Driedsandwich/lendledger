@@ -18,6 +18,8 @@ export interface GateContext {
   unmatched_officer_only: boolean;
   oversize: boolean;
   intent_unclear: boolean;
+  /** borrow only: how many the sender named and how many units the catalog entry stands for */
+  quantity?: { requested: number; units: number };
 }
 
 export function impactOf(c: Pick<GateContext, "intent" | "item" | "sender" | "condition">): Impact {
@@ -45,6 +47,7 @@ export function flagsOf(c: GateContext): string[] {
   if (c.intent !== "other" && !c.item) f.push("item_unresolved");
   if (c.intent === "return") f.push("closes_loan");
   if (c.intent === "borrow_request" && c.item?.status === "on_loan") f.push("conflict_borrow_on_loan");
+  if (c.intent === "borrow_request" && c.quantity && c.quantity.requested > c.quantity.units) f.push("quantity_exceeds_stock");
   if (c.intent === "return" && c.item && c.item.status !== "on_loan") f.push("conflict_return_not_on_loan");
   return f;
 }
