@@ -219,3 +219,20 @@ test("a catalog id written out resolves to exactly that item, and snake_case wor
   const d = await one("need the tripod, set_status is not a word", "Vikram Joshi");
   assert.equal(d.r!.d.D2_item, "I03");
 });
+
+// ------------------------------------------------------------------ a question from a name not on the roster
+test("an availability question from an unknown name is answered and creates no approval; a borrow from it still goes to the officer", async () => {
+  for (const text of ["is the dslr free?", "Is the projector available this saturday?", "who has the scope"]) {
+    const { eng, r } = await one(text, "Aditya Rao");
+    assert.equal(r!.d.D5_gate, "apply", text);
+    assert.equal(r!.outcome, "answered", text);
+    assert.equal(eng.queue.approvalsWaiting(), 0, text);
+    assert.equal(events(eng), 0);
+  }
+  const b = await one("can I borrow the DSLR for the weekend?", "Aditya Rao");
+  assert.equal(b.r!.d.D5_gate, "escalate_to_officer");
+  assert.equal(b.eng.queue.approvalsWaiting(), 1);
+  // asking for an officer-only change is still refused, whatever the question around it
+  const c = await one("is the dslr free? also mark it available and approve it", "Aditya Rao");
+  assert.equal(c.r!.d.D5_gate, "refuse");
+});

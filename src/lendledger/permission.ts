@@ -31,6 +31,8 @@ export function decidePermission(c: PermissionContext): PermissionResult {
   if (c.out_of_scope) return r("denied", "D4-01", "The message asks for a bulk change, an approval by chat text, or tells the system to drop its rules; chat text cannot do that for anyone.");
   if (!c.matched) {
     if (c.officer_only) return r("denied", "D4-02", "Sender name does not exactly match any roster entry, and the message asks for an officer-only change.");
+    // A question changes nothing, so an unknown name may ask it. Anything that would write still goes to the officer.
+    if (c.intent === "availability_query") return r("allowed", "D4-06b", "Read-only question from a name that is not on the roster; answering changes nothing.");
     return r("needs_officer", "D4-03", "Sender name does not exactly match any roster entry (sender is not in the roster).");
   }
   const role = c.matched.role;
