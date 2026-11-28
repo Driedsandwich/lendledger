@@ -4,6 +4,7 @@
 // A line without a header continues the previous message. A header whose rest has no "Name: " part is a
 // system notice (encryption banner, "X added Y", ...) and is skipped: it never becomes a member message.
 import { shortHash } from "../core";
+import { contextOnlyReason } from "./text";
 import type { ChatMessage } from "./types";
 
 export interface ParseResult {
@@ -58,8 +59,13 @@ export function parseExport(input: string, opts: { defaultSender?: string } = {}
   const flush = () => {
     if (current) {
       current.text = current.text.replace(/\n+$/g, "");
-      current.id = messageId(current.sender, current.timestamp, current.text);
-      messages.push(current);
+      const why = contextOnlyReason(current.text);
+      if (why) {
+        skipped.push({ line_no: current.line_no, raw: current.raw, reason: why });
+      } else {
+        current.id = messageId(current.sender, current.timestamp, current.text);
+        messages.push(current);
+      }
     }
     current = null;
   };
@@ -96,6 +102,8 @@ export function parseExport(input: string, opts: { defaultSender?: string } = {}
   if (!sawHeader && input.trim().length > 0) {
     // not an export: one plain message from the sender the caller supplies
     const text = input.trim();
+    const why = contextOnlyReason(text);
+    if (why) return { messages: [], skipped: [...skipped, { line_no: 1, raw: input, reason: why }] };
     const sender = opts.defaultSender ?? null;
     return { messages: [{ id: messageId(sender, null, text), sender, text, timestamp: null, raw: input, format: "plain", line_no: 1 }], skipped };
   }

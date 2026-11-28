@@ -16,6 +16,23 @@ export function tokenize(s: string): Tok[] {
   return out;
 }
 
+/**
+ * Quoted reply lines ("> Ananya: can I borrow the DSLR?") are somebody else's earlier words: context, not a new request
+ * from the sender. They are blanked with spaces (same length, newlines kept) so every offset into the message stays valid
+ * and no rule can read a request, a return or an approval out of them.
+ */
+export function maskQuoted(text: string): string {
+  return text.replace(/^[^\S\n]*>[^\n]*/gm, (m) => " ".repeat(m.length));
+}
+
+/** Why a whole message carries no request of its own (quoted lines only, or only a "Forwarded" label), or null. */
+export function contextOnlyReason(text: string): string | null {
+  if (text.trim().length === 0) return null;
+  if (maskQuoted(text).trim().length === 0) return "context line: quoted text only (a quote is not a new request)";
+  if (/^\s*(?:forwarded(?: many times)?|fwd|fwd:|forwarded message)\s*[:!.]?\s*$/i.test(text)) return "context line: a forward label with no text of its own";
+  return null;
+}
+
 export function quoteOf(source: string, start: number, end: number): Quote {
   return { text: source.slice(start, end), start, end };
 }

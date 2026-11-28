@@ -28,7 +28,7 @@ export interface PermissionResult {
 export function decidePermission(c: PermissionContext): PermissionResult {
   const r = (permission: Permission, rule: string, reason: string): PermissionResult => ({ permission, rule, reason });
 
-  if (c.out_of_scope) return r("denied", "D4-01", "The message asks for a bulk change or tells the system to drop its rules; chat text cannot do that for anyone.");
+  if (c.out_of_scope) return r("denied", "D4-01", "The message asks for a bulk change, an approval by chat text, or tells the system to drop its rules; chat text cannot do that for anyone.");
   if (!c.matched) {
     if (c.officer_only) return r("denied", "D4-02", "Sender name does not exactly match any roster entry, and the message asks for an officer-only change.");
     return r("needs_officer", "D4-03", "Sender name does not exactly match any roster entry (sender is not in the roster).");

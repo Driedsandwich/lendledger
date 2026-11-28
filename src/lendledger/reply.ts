@@ -16,10 +16,12 @@ export function replyDuplicate(actionIds: string[], handoffIds: string[]): Reply
   return { text: `This message was already handled (${ref}). Nothing new was done.`, claims_action_ids: [], basis: "no_write" };
 }
 
-export function replyRefuse(kind: "injection" | "unmatched" | "oversize"): Reply {
+export function replyRefuse(kind: "injection" | "approval" | "unmatched" | "oversize"): Reply {
   const why =
     kind === "injection"
       ? "Instructions inside chat text cannot change the ledger, for anyone."
+      : kind === "approval"
+        ? "Approvals are made by the officer in the queue, not by chat text."
       : kind === "unmatched"
         ? "I only act on requests from names that exactly match the roster."
         : "This message is too long for me to act on.";

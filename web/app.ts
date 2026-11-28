@@ -414,6 +414,7 @@ function summaryOf(res: Awaited<ReturnType<Session["send"]>>): string {
   const parts = [...tally].map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
   let t = `Processed ${res.entries.length} message${res.entries.length === 1 ? "" : "s"}: ${parts || "none"}.`;
   if (res.skippedSystemLines) t += ` Skipped ${res.skippedSystemLines} system line${res.skippedSystemLines === 1 ? "" : "s"}.`;
+  if (res.skippedContextLines) t += ` Left out ${res.skippedContextLines} quoted or forwarded-label line${res.skippedContextLines === 1 ? "" : "s"} (context, not a request).`;
   if (res.addedMembers.length) t += ` Added to the roster as members: ${res.addedMembers.join(", ")}.`;
   if (res.lookalikesNotAdded.length) t += ` Not added (look-alike of a roster name, so it gets no rights): ${res.lookalikesNotAdded.join(", ")}.`;
   return t;

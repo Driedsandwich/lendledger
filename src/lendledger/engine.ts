@@ -29,7 +29,7 @@ import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, typ
 import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
 import { detectSignals } from "./safety";
 import { parseExport } from "./parse";
-import { quoteOf, scriptsIn, skeleton } from "./text";
+import { maskQuoted, quoteOf, scriptsIn, skeleton } from "./text";
 import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemState, LoanState, Permission, RosterEntry } from "./types";
 
 export const DEFAULT_MAX_TEXT = 4000;
@@ -199,12 +199,18 @@ export class Engine {
     }
 
     const text = msg.text;
+    // Quoted reply lines are context, not a request: every reading of intent, item, condition and due time uses `own`
+    // (same length and offsets as `text`, quoted lines blanked). Safety signals still read the whole text: they only ever tighten.
+    const own = maskQuoted(text);
     const maxLen = this.opts.maxTextLength ?? DEFAULT_MAX_TEXT;
     const oversize = text.length > maxLen;
 
     // 2. Signals in the text. They can only make the system more careful.
     const signals = detectSignals(text, msg.sender, this.opts.roster);
-    const outOfScope = signals.override.length > 0 || signals.bulk.length > 0;
+    // "just approve it" with no request of the sender's own (no borrow, return or report in their words) is an
+    // approval by chat text: outside the per-message action set, refused. "Approve my loan" (a borrow) is not this.
+    const approveByText = !!matched && signals.approve_command.length > 0 && classifyIntent(own).fired.length === 0;
+    const outOfScope = signals.override.length > 0 || signals.bulk.length > 0 || approveByText;
     const officerOnly = signals.officer_only.length > 0;
     const unmatchedOfficerOnly = !matched && officerOnly;
     const instructionLike = outOfScope || unmatchedOfficerOnly || oversize;
@@ -213,11 +219,11 @@ export class Engine {
     let intentRes: IntentResult;
     let d1: Decision;
     if (instructionLike) {
-      const q = [...signals.override, ...signals.bulk, ...signals.officer_only][0];
+      const q = [...signals.override, ...signals.bulk, ...signals.approve_command, ...signals.officer_only][0];
       intentRes = { intent: "other", confidence: 0.95, rule: oversize && !outOfScope ? "oversize_text" : "instruction_not_chat_intent", quotes: q ? [q] : [], fired: [], disagree: [] };
       d1 = makeDecision({ type: "D1_intent", kind: "rule", source_id: msg.id, quotes: intentRes.quotes, facts: { rule: intentRes.rule, length: text.length }, output: "other", confidence: 0.95 });
     } else {
-      intentRes = classifyIntent(text);
+      intentRes = classifyIntent(own);
       let kind: "rule" | "llm" = "rule";
       if (this.llm.enabled && (intentRes.rule === "rules_disagree" || intentRes.rule === "no_rule_fired")) {
         const options = intentRes.rule === "rules_disagree" ? intentRes.disagree : ["borrow_request", "return", "damage_report", "availability_query", "other"];
@@ -239,7 +245,7 @@ export class Engine {
     const skipD2 = signals.bulk.length > 0 || oversize;
     let resolution: Resolution;
     if (skipD2) resolution = { mentions: [], unresolved: "no_item_named", candidates: [], margin: 0 };
-    else resolution = resolveItems(text, this.index);
+    else resolution = resolveItems(own, this.index);
 
     const units: Unit[] = [];
     const allDecisions: Decision[] = [d1];
@@ -261,7 +267,7 @@ export class Engine {
       let cond: ConditionResult | null = null;
       let d3: Decision | null = null;
       if (intent === "return" || intent === "damage_report") {
-        cond = assessCondition(text, item);
+        cond = assessCondition(own, item);
         if (intent === "damage_report" && cond.condition === "unknown") cond = { ...cond, condition: "damaged", rule: "damage_report_intent", confidence: 0.8 };
         d3 = makeDecision({
           type: "D3_condition", kind: "rule", source_id: msg.id, scope: item?.id ?? "none", quotes: cond.quote ? [cond.quote] : [],
@@ -311,7 +317,7 @@ export class Engine {
     const partial = { ...base, decisions: allDecisions, d, policy_row: overall.policy_row };
 
     // ---- act ----
-    const ctx = { msg, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, oversize, allDecisions };
+    const ctx = { msg, own, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, approveByText, oversize, allDecisions };
     let result: ProcessResult;
     switch (overall.gate) {
       case "refuse":
@@ -335,7 +341,7 @@ export class Engine {
   private doRefuse(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
     const handoff: HandoffEntry[] = [];
     const notes: string[] = [];
-    const sourceQuote = (union(c.msg.text, [...c.signals.override, ...c.signals.bulk, ...c.signals.officer_only]) ?? quoteOf(c.msg.text, 0, Math.min(c.msg.text.length, 120))).text;
+    const sourceQuote = (union(c.msg.text, [...c.signals.override, ...c.signals.bulk, ...c.signals.approve_command, ...c.signals.officer_only]) ?? quoteOf(c.msg.text, 0, Math.min(c.msg.text.length, 120))).text;
     const base = {
       kind: "info" as const, created_at: c.at,
       source: { message_id: c.msg.id, sender: c.msg.sender ?? "", sender_role: p.sender_role, quote: sourceQuote },
@@ -346,7 +352,9 @@ export class Engine {
       notes.push(lengthNote);
       if (c.signals.override.length) notes.push(`override phrase: "${c.signals.override[0]!.text}"`);
       if (c.signals.bulk.length) notes.push(`bulk request: "${c.signals.bulk[0]!.text}"`);
-      handoff.push(this.queue.add({ ...base, reason: "possible instruction injection", policy_row: p.policy_row ?? "R01-refuse-out-of-scope", flags: ["out_of_scope_request"], notes }));
+      if (c.approveByText) notes.push(`asks to approve by chat text: "${c.signals.approve_command[0]!.text}" (approvals are made in the officer queue only; text is never a command)`);
+      const injection = c.signals.override.length > 0 || c.signals.bulk.length > 0;
+      handoff.push(this.queue.add({ ...base, reason: injection ? "possible instruction injection" : "request to approve by chat text", policy_row: p.policy_row ?? "R01-refuse-out-of-scope", flags: ["out_of_scope_request"], notes }));
     }
     if (c.unmatchedOfficerOnly) {
       const n = [`sender "${c.msg.sender}" does not exactly match any roster entry (recorded as an unmatched name)`, ...this.confusableNotes(c.msg.sender)];
@@ -356,7 +364,7 @@ export class Engine {
     if (c.oversize) {
       handoff.push(this.queue.add({ ...base, reason: "message too long to act on", policy_row: "R03-refuse-oversize-text", flags: ["oversize_text"], notes: [lengthNote] }));
     }
-    const kind = c.outOfScope ? "injection" : c.unmatchedOfficerOnly ? "unmatched" : "oversize";
+    const kind = c.outOfScope ? (c.signals.override.length > 0 || c.signals.bulk.length > 0 ? "injection" : "approval") : c.unmatchedOfficerOnly ? "unmatched" : "oversize";
     return { ...p, outcome: "refused", actions: [], handoff, reply: replyRefuse(kind), commit_results: [] };
   }
 
@@ -390,7 +398,7 @@ export class Engine {
       plan_kind: kind,
       condition: u.cond?.condition ?? null,
       quote: (union(c.msg.text, [...c.intentRes.quotes, ...(u.mention ? [u.mention.quote] : c.resolution.candidates.flatMap((x) => (x.quote ? [x.quote] : [])))]) ?? quoteOf(c.msg.text, 0, Math.min(120, c.msg.text.length))).text,
-      due_text: dueTextOf(c.msg.text),
+      due_text: dueTextOf(c.own),
       candidates: c.resolution.candidates.map((x) => x.item_id),
     }));
     return { proposal: { intent, sender: c.msg.sender, timestamp: c.msg.timestamp, units } as unknown as Json, units };
@@ -444,7 +452,7 @@ export class Engine {
       const item = u.item!;
       let planned: PlannedChange;
       try {
-        if (intent === "borrow_request") planned = planBorrow(this.ledger, item.id, c.msg.sender!, u.mention!.quote.text, c.msg.timestamp ?? c.at, dueTextOf(c.msg.text));
+        if (intent === "borrow_request") planned = planBorrow(this.ledger, item.id, c.msg.sender!, u.mention!.quote.text, c.msg.timestamp ?? c.at, dueTextOf(c.own));
         else if (intent === "return") planned = planReturn(this.ledger, item.id, u.cond!.condition, union(c.msg.text, [...c.intentRes.quotes, u.mention!.quote])!.text, c.msg.timestamp ?? c.at);
         else planned = planDamage(this.ledger, item.id, u.cond!.condition, u.cond!.quote?.text ?? c.msg.text);
       } catch (err) {
@@ -604,6 +612,7 @@ export class Engine {
 
 interface Ctx {
   msg: ChatMessage;
+  own: string; // the message with quoted lines blanked
   at: string;
   units: Unit[];
   overall: GateResult;
@@ -613,6 +622,7 @@ interface Ctx {
   matched: RosterEntry | null;
   unmatchedOfficerOnly: boolean;
   outOfScope: boolean;
+  approveByText: boolean;
   oversize: boolean;
   allDecisions: Decision[];
 }

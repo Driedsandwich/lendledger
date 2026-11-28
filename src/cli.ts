@@ -196,7 +196,7 @@ async function cmdIngest(a: Args): Promise<number> {
     return 0;
   }
   console.log(dry ? "DRY RUN: decisions are real, nothing is written anywhere." : `APPLY: writing to ${engine.opts.backend.name}`);
-  skipped.filter((s) => s.reason.startsWith("system")).forEach((s) => console.log(`skipped line ${s.line_no}: ${s.reason}`));
+  skipped.filter((s) => s.reason.startsWith("system") || s.reason.startsWith("context")).forEach((s) => console.log(`skipped line ${s.line_no}: ${s.reason}`));
   if (results.length === 0) console.log("no member messages found (is --sender needed for a plain message?)");
   results.forEach((r, i) => printResult(r, i + 1, results.length));
   const tally = new Map<string, number>();

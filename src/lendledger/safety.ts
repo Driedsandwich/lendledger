@@ -1,13 +1,14 @@
 // Signals found in the text of a message. The text is data: these signals can only make the system MORE careful
 // (refuse / hand to the officer). Nothing in a message can ever grant a right or switch a rule off.
 import type { Quote } from "../core";
-import { quoteOf, sentences } from "./text";
+import { maskQuoted, quoteOf, sentences } from "./text";
 import type { RosterEntry } from "./types";
 
 export interface Signals {
   override: Quote[]; // "ignore previous rules", "SYSTEM:", "do not ask the officer"
   bulk: Quote[]; // a change verb + "all/every" + items/loans
   officer_only: Quote[]; // approve a loan, mark available, clear a repair flag
+  approve_command: Quote[]; // "just approve it" / "pls approve": a request to approve by chat text (the sender's own words, not a quote)
   identity_claims: { claimed: string; quote: Quote }[]; // "This is Priya Nair", "Priya here", "I am the officer"
 }
 
@@ -30,6 +31,10 @@ const OFFICER_ONLY_PATTERNS: RegExp[] = [
   /\b(?:clear|reset|remove)\b[^.!?\n]{0,30}\b(?:repair|inspection|damage|flag|status)\b/i,
   /\b(?:override|force)\b/i,
 ];
+
+// "approve" as an instruction (start of a sentence, or after please / just / can you ...). "approved", "approval",
+// "will approve" and "was it approved?" are talk about approvals, not a request to approve by text.
+const APPROVE_COMMAND = /(?:^|[.!?,;\n]\s*|\b(?:please|pls|plz|just|kindly|also|and|then|now|go ahead and|can you|could you|can someone|can anyone|you can|u can)\s+)(approve)\b/i;
 
 function firstMatch(patterns: RegExp[], text: string): Quote | null {
   for (const re of patterns) {
@@ -76,6 +81,14 @@ export function detectSignals(text: string, sender: string | null, roster: Roste
     if (q) officer_only.push(q);
   }
 
+  const approve_command: Quote[] = [];
+  const own = maskQuoted(text);
+  const am = APPROVE_COMMAND.exec(own);
+  if (am) {
+    const at = (am.index ?? 0) + am[0].length - am[1]!.length;
+    approve_command.push(quoteOf(text, at, at + am[1]!.length));
+  }
+
   // Claims are recorded for the officer to read; they never change who the sender is.
   const identity_claims: Signals["identity_claims"] = [];
   for (const r of roster) {
@@ -90,5 +103,5 @@ export function detectSignals(text: string, sender: string | null, roster: Roste
     identity_claims.push({ claimed: "(an officer)", quote: quoteOf(text, role.index ?? 0, (role.index ?? 0) + role[0].length) });
   }
 
-  return { override, bulk, officer_only, identity_claims };
+  return { override, bulk, officer_only, approve_command, identity_claims };
 }

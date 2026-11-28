@@ -64,6 +64,7 @@ export interface InventoryItem {
 export interface SendResult {
   entries: MessageEntry[];
   skippedSystemLines: number;
+  skippedContextLines: number;
   addedMembers: string[];
   lookalikesNotAdded: string[];
 }
@@ -197,7 +198,7 @@ export class Session {
       const shown = m.text.length > 70 ? m.text.slice(0, 67) + "..." : m.text;
       this.log("message", `${m.sender ?? "(no sender)"}: "${shown.replace(/\s+/g, " ")}" -> ${result.outcome}${result.policy_row ? ` (${result.policy_row})` : ""}`, ids);
     }
-    return { entries, skippedSystemLines: parsed.skipped.filter((s) => s.reason.startsWith("system")).length, addedMembers, lookalikesNotAdded };
+    return { entries, skippedSystemLines: parsed.skipped.filter((s) => s.reason.startsWith("system")).length, skippedContextLines: parsed.skipped.filter((s) => s.reason.startsWith("context")).length, addedMembers, lookalikesNotAdded };
   }
 
   // ---------------------------------------------------------------- officer actions
