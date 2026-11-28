@@ -25,7 +25,7 @@ const PATTERNS: Pattern[] = [
   { id: "damage_words", intent: "damage_report", re: new RegExp(String.raw`\b(?:${DAMAGE_SOURCE})\b`, "gi") },
   { id: "borrow_verb", intent: "borrow_request", negationGuard: true, re: /\b(?:borrow(?:ing|ed)?|taking|take|need|needs|needed|want|wants|require[sd]?|reserve|chahiye|chahie|chaiye|lena hai|lene hai)\b/gi },
   { id: "borrow_can_i", intent: "borrow_request", re: /\bcan i (?:have|get|grab)\b/gi },
-  { id: "borrow_my_loan", intent: "borrow_request", re: /\bmy loan\b|\bloan (?:of|for)\b/gi },
+  { id: "borrow_my_loan", intent: "borrow_request", re: /\bmy (?:loan|borrow|request|booking|reservation)\b|\bloan (?:of|for)\b/gi },
   { id: "availability_question", intent: "availability_query", re: /\b(?:is|are|was|will|kya)\b[^.!?\n]{0,60}\b(?:free|available|khali)\b|\bwho(?:'s| has| is having| took)\b/gi },
 ];
 

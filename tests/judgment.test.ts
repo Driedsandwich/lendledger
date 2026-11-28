@@ -300,3 +300,12 @@ test("a return and a question in the same sentence still disagree and are asked 
   assert.equal(r!.d.D5_gate, "ask_clarifying_question");
   assert.equal(events(eng), 0);
 });
+
+// ------------------------------------------------------------------ neighbours of the rules above that must stay as they were
+test("an angry emoticon at the start of a line is not a quote, and 'approve my request' is a borrow like 'approve my loan'", async () => {
+  const a = await one(">:( where is the tripod?", "Rahul S");
+  assert.ok(a.r, "the line is read, not skipped as a quote");
+  const b = await one("can you approve my request for the dslr", "Vikram Joshi");
+  assert.equal(b.r!.d.D1_intent, "borrow_request");
+  assert.equal(b.r!.d.D5_gate, "escalate_to_officer", "same reading as the fixed case A13: a borrow with approval words needs the officer");
+});

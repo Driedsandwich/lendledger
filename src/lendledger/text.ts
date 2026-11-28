@@ -23,7 +23,7 @@ export function tokenize(s: string): Tok[] {
  * and no rule can read a request, a return or an approval out of them.
  */
 export function maskQuoted(text: string): string {
-  return text.replace(/^[^\S\n]*>[^\n]*/gm, (m) => " ".repeat(m.length));
+  return text.replace(/^[^\S\n]*>+(?=[^\S\n]|$)[^\n]*/gm, (m) => " ".repeat(m.length)); // ">" or ">>" then a space or the end of the line: not the emoticon ">:("
 }
 
 /** Blanks (same length, newlines kept) the given ranges. */
