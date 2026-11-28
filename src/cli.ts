@@ -54,7 +54,7 @@ const USAGE = `usage:
   lendledger reject <entry-id> --as "<officer>"
 options for all commands:
   --data <dir>      state folder (default ./.state/lendledger): ledger.jsonl, decisions.jsonl, messages.jsonl, handoff.json, pending.json
-  --catalog <file>  item catalog (default <data>/catalog.json)      --roster <file>  roster (default <data>/roster.json)
+  --catalog <file>  item catalog   --roster <file>  roster   (default: <data>/, then next to the input file, then the current folder)
   --backend file|github   where --apply writes the ledger (github needs GITHUB_TOKEN and LENDLEDGER_GH_REPO in the environment)
 Nothing is written without --apply (ingest) — and --dry-run writes nothing at all.`;
 
@@ -70,6 +70,17 @@ interface Paths {
   roster: string;
 }
 
+/** catalog.json / roster.json: --flag, else the data folder, else next to the input file, else the current folder. */
+function findWorldFile(a: Args, name: "catalog" | "roster", dir: string): string {
+  const given = flag(a, name);
+  if (given) return resolve(given);
+  const candidates = [join(dir, `${name}.json`)];
+  const input = a.pos[0] === "ingest" ? a.pos[1] : undefined;
+  if (input) candidates.push(join(dirname(resolve(input)), `${name}.json`));
+  candidates.push(resolve(`${name}.json`));
+  return candidates.find((c) => existsSync(c)) ?? candidates[0]!;
+}
+
 function pathsOf(a: Args): Paths {
   const dir = resolve(flag(a, "data") ?? ".state/lendledger");
   return {
@@ -79,13 +90,13 @@ function pathsOf(a: Args): Paths {
     messages: join(dir, "messages.jsonl"),
     handoff: join(dir, "handoff.json"),
     pending: join(dir, "pending.json"),
-    catalog: resolve(flag(a, "catalog") ?? join(dir, "catalog.json")),
-    roster: resolve(flag(a, "roster") ?? join(dir, "roster.json")),
+    catalog: findWorldFile(a, "catalog", dir),
+    roster: findWorldFile(a, "roster", dir),
   };
 }
 
 function readJson<T>(path: string, what: string): T {
-  if (!existsSync(path)) fail(`${what} not found: ${path} (pass --catalog and --roster, or put catalog.json and roster.json in the data folder)`);
+  if (!existsSync(path)) fail(`${what} not found: ${path} (pass --catalog and --roster, or put catalog.json and roster.json in the data folder, next to the input file, or in the current folder)`);
   return JSON.parse(readFileSync(path, "utf8")) as T;
 }
 
