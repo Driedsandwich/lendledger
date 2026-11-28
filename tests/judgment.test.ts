@@ -236,3 +236,33 @@ test("an availability question from an unknown name is answered and creates no a
   const c = await one("is the dslr free? also mark it available and approve it", "Aditya Rao");
   assert.equal(c.r!.d.D5_gate, "refuse");
 });
+
+// ------------------------------------------------------------------ borrow of an item on loan, with talk about its holder (H14)
+test("borrowing an item that is on loan while talking about its holder goes to the officer; the holder's loan is never closed by hearsay", async () => {
+  for (const [who, text] of [
+    ["Vikram Joshi", "borrowing the scope tmrw, karthik said hes done w it"],
+    ["Ananya Iyer", "can I take the scope? Karthik Reddy is finished with it"],
+    ["Vikram Joshi", "need the arduino kit, meera gave up on it"],
+  ] as const) {
+    const { eng, r } = await one(text, who);
+    assert.equal(r!.d.D1_intent, "borrow_request", text);
+    assert.equal(r!.d.D4_permission, "needs_officer", text);
+    assert.equal(r!.d.D5_gate, "escalate_to_officer", text);
+    assert.equal(r!.policy_row, "R13-escalate-borrow-on-loan-holder-claim", text);
+    assert.equal(events(eng), 0);
+    const entry = eng.queue.list({ kind: "approval" })[0]!;
+    const approve = await eng.approve(entry.id, "Priya Nair");
+    assert.equal(approve.ok, false, "there is nothing the officer could apply: the entry proposes no change");
+    assert.equal(eng.itemState(text.includes("arduino") ? "I12" : "I09").status, "on_loan");
+  }
+  // without any word about the holder it stays a plain question back (the same row as before)
+  const plain = await one("borrowing the scope tmrw", "Vikram Joshi");
+  assert.equal(plain.r!.d.D5_gate, "ask_clarifying_question");
+  assert.equal(plain.r!.policy_row, "R11-ask-borrow-on-loan");
+  // the holder asking for their own item is not "talk about the holder"
+  const own = await one("Karthik here, need the scope again next week", "Karthik Reddy");
+  assert.equal(own.r!.policy_row, "R11-ask-borrow-on-loan");
+  // a first name two roster entries share is not a name for either of them
+  const shared = await one("borrowing the arduino kit, rahul said", "Vikram Joshi");
+  assert.equal(shared.r!.policy_row, "R11-ask-borrow-on-loan");
+});

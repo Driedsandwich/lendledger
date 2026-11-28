@@ -17,6 +17,7 @@ export interface PermissionContext {
   condition: Condition | null;
   out_of_scope: boolean; // bulk or override content
   officer_only: boolean; // asks for an officer-only change
+  holder_claim?: boolean; // a borrow of an item on loan whose text talks about the current holder ("karthik said he is done with it")
 }
 
 export interface PermissionResult {
@@ -46,6 +47,7 @@ export function decidePermission(c: PermissionContext): PermissionResult {
   switch (c.intent) {
     case "borrow_request": {
       if (!c.item) return r("allowed", "D4-08a", "No item decided yet; the gate will ask.");
+      if (c.item.status === "on_loan" && c.holder_claim) return r("needs_officer", "D4-08e", `The item is on loan to ${c.item.holder ?? "someone"} and the message talks about that person's loan; a third party's word does not close it, the officer checks.`);
       if (c.item.status === "available" || c.item.status === "on_loan") return r("allowed", "D4-08b", "Borrow of an item that is shown as available (or a conflict the gate handles).");
       return role === "officer"
         ? r("allowed", "D4-08c", "Officer; the gate still sends a loan of an unfit item to approval.")

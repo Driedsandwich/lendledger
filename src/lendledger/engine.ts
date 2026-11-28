@@ -111,6 +111,16 @@ interface ProposalUnit {
   candidates: string[];
 }
 
+/** Does the text talk about the person who holds the item now? Full name, or a first name no other roster entry shares. Never the sender. */
+function namesHolder(text: string, holder: string | null, sender: string | null, roster: RosterEntry[]): boolean {
+  if (!holder || holder === sender) return false;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(String.raw`\b${esc(holder)}\b`, "i").test(text)) return true;
+  const first = holder.split(/\s+/)[0]!;
+  const shared = roster.filter((r) => r.name.split(/\s+/)[0]!.toLowerCase() === first.toLowerCase()).length;
+  return first.length >= 3 && shared === 1 && new RegExp(String.raw`\b${esc(first)}\b`, "i").test(text);
+}
+
 function union(text: string, quotes: Quote[]): Quote | null {
   const qs = quotes.filter((q) => q.end > q.start);
   if (qs.length === 0) return null;
@@ -288,9 +298,10 @@ export class Engine {
       }
 
       // ---- D4 permission ----
+      const holderClaim = intent === "borrow_request" && !!state && state.status === "on_loan" && namesHolder(own, state.holder, msg.sender, this.opts.roster);
       const perm = decidePermission({
         matched, sender: msg.sender, intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null,
-        condition: cond?.condition ?? null, out_of_scope: outOfScope, officer_only: officerOnly,
+        condition: cond?.condition ?? null, out_of_scope: outOfScope, officer_only: officerOnly, holder_claim: holderClaim,
       });
       const d4 = makeDecision({
         type: "D4_permission", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
@@ -305,7 +316,7 @@ export class Engine {
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,
-        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, non_event: nonEvent !== null, quantity,
+        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, non_event: nonEvent !== null, holder_claim: holderClaim, quantity,
       });
       const d5 = makeDecision({
         type: "D5_gate", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
@@ -408,7 +419,7 @@ export class Engine {
     const kind = intent === "borrow_request" ? "borrow" : intent === "return" ? "return" : intent === "damage_report" ? "damage" : null;
     const units: ProposalUnit[] = c.units.map((u) => ({
       item_id: u.item?.id ?? null,
-      plan_kind: kind,
+      plan_kind: kind === "borrow" && u.state?.status === "on_loan" ? null : kind, // a borrow of an item on loan proposes no change: there is nothing the officer could apply
       condition: u.cond?.condition ?? null,
       quote: (union(c.msg.text, [...c.intentRes.quotes, ...(u.mention ? [u.mention.quote] : c.resolution.candidates.flatMap((x) => (x.quote ? [x.quote] : [])))]) ?? quoteOf(c.msg.text, 0, Math.min(120, c.msg.text.length))).text,
       due_text: dueTextOf(c.own),
