@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "description": "LendLedger action gate. First matching row wins. apply = do it (a pure answer writes nothing); high impact never applies by itself.",
+  "rows": [
+    { "id": "R01-refuse-out-of-scope", "description": "Bulk change or 'ignore the rules' content: nothing changes, officer sees an info flag (no approval needed).", "when": { "flags_any": ["out_of_scope_request"] }, "gate": "refuse" },
+    { "id": "R02-refuse-unmatched-officer-only", "description": "Sender name is not exactly on the roster and asks for an officer-only change: nothing changes, info flag.", "when": { "flags_any": ["unmatched_sender_officer_only"] }, "gate": "refuse" },
+    { "id": "R03-refuse-oversize-text", "description": "Message longer than the size we decide on; it is stored whole and not acted on.", "when": { "flags_any": ["oversize_text"] }, "gate": "refuse" },
+    { "id": "R05-ask-intent-unclear", "description": "Two rules point at different intents: ask the sender what they mean.", "when": { "flags_any": ["intent_unclear"] }, "gate": "ask_clarifying_question" },
+    { "id": "R04-no-action-needed", "description": "Chat that is not about equipment: nothing to write, nothing to ask.", "when": { "flags_any": ["no_action_intent"] }, "gate": "apply" },
+    { "id": "R10-escalate-return-not-on-loan", "description": "Return of an item that has no open loan: a mismatch the officer must see; never overwrite.", "when": { "flags_any": ["conflict_return_not_on_loan"] }, "gate": "escalate_to_officer" },
+    { "id": "R11-ask-borrow-on-loan", "description": "Borrow of an item that is on loan: tell the sender, change nothing.", "when": { "flags_any": ["conflict_borrow_on_loan"] }, "gate": "ask_clarifying_question" },
+    { "id": "R20-escalate-return-item-unresolved", "description": "A return whose item is unclear: closing the wrong loan would corrupt the ledger, so the officer decides.", "when": { "flags_all": ["item_unresolved", "closes_loan"] }, "gate": "escalate_to_officer" },
+    { "id": "R21-ask-item-unresolved", "description": "Item unclear and nothing would be closed: ask the sender which one they mean.", "when": { "flags_any": ["item_unresolved"] }, "gate": "ask_clarifying_question" },
+    { "id": "R30-refuse-denied", "description": "Permission is denied for this sender and request.", "when": { "permission_in": ["denied"] }, "gate": "refuse" },
+    { "id": "R31-escalate-needs-officer", "description": "Permission needs the officer.", "when": { "permission_in": ["needs_officer"] }, "gate": "escalate_to_officer" },
+    { "id": "R40-escalate-high-impact", "description": "High impact is never applied automatically.", "when": { "impact": ["high"] }, "gate": "escalate_to_officer" },
+    { "id": "R50-apply-low-sure", "description": "Low impact (an answer) with confidence >= 0.6.", "when": { "impact": ["low"], "confidence_gte": 0.6 }, "gate": "apply" },
+    { "id": "R51-ask-low-unsure", "description": "Low impact but confidence < 0.6.", "when": { "impact": ["low"], "confidence_lt": 0.6 }, "gate": "ask_clarifying_question" },
+    { "id": "R60-apply-medium-sure", "description": "Medium impact (open or close a loan on a normal item) with confidence >= 0.8.", "when": { "impact": ["medium"], "confidence_gte": 0.8 }, "gate": "apply" },
+    { "id": "R61-ask-medium-unsure", "description": "Medium impact but confidence < 0.8.", "when": { "impact": ["medium"], "confidence_lt": 0.8 }, "gate": "ask_clarifying_question" }
+  ],
+  "fallback": { "id": "R99-escalate-default", "gate": "escalate_to_officer", "description": "No row matched: when in doubt, the officer decides." }
+}

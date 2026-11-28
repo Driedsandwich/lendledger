@@ -1,0 +1,96 @@
+// Text helpers for matching. Sender names are NEVER passed through these: names are compared as exact strings.
+import type { Quote } from "../core";
+
+export interface Tok {
+  text: string; // lower-cased
+  start: number;
+  end: number;
+}
+
+export function tokenize(s: string): Tok[] {
+  const out: Tok[] = [];
+  for (const m of s.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const start = m.index ?? 0;
+    out.push({ text: m[0].toLowerCase(), start, end: start + m[0].length });
+  }
+  return out;
+}
+
+export function quoteOf(source: string, start: number, end: number): Quote {
+  return { text: source.slice(start, end), start, end };
+}
+
+export function sentences(s: string): { text: string; start: number; end: number }[] {
+  const out: { text: string; start: number; end: number }[] = [];
+  let start = 0;
+  for (const m of s.matchAll(/[.!?\n]+/g)) {
+    const end = (m.index ?? 0) + m[0].length;
+    out.push({ text: s.slice(start, end), start, end });
+    start = end;
+  }
+  if (start < s.length) out.push({ text: s.slice(start), start, end: s.length });
+  return out.filter((x) => x.text.trim().length > 0);
+}
+
+/** Clauses split at , ; . ! ? and newlines (used to quote "one probe is missing" without the rest). */
+export function clauseAround(s: string, index: number): { text: string; start: number; end: number } {
+  let start = index;
+  while (start > 0 && !/[,;.!?\n]/.test(s[start - 1]!)) start--;
+  let end = index;
+  while (end < s.length && !/[,;.!?\n]/.test(s[end]!)) end++;
+  while (start < end && /\s/.test(s[start]!)) start++;
+  while (end > start && /\s/.test(s[end - 1]!)) end--;
+  return { text: s.slice(start, end), start, end };
+}
+
+/** Crude plural removal so "mics" meets "mic". Applied to both sides. */
+export function stem(t: string): string {
+  return t.length > 3 && t.endsWith("s") && !t.endsWith("ss") ? t.slice(0, -1) : t;
+}
+
+/** Optimal string alignment distance (insert, delete, replace, swap neighbours). */
+export function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+/**
+ * Similarity of two tokens: 1 for the same word (after plural removal), 0.9 for one typo in a word of at least
+ * five letters, otherwise 0. Short words never get fuzzy matching, so "kal", "tak", "kar" cannot hit "CRO" or "DMM".
+ */
+export function tokenSimilarity(a: string, b: string): number {
+  const x = stem(a);
+  const y = stem(b);
+  if (x === y) return 1;
+  if (x.length >= 5 && y.length >= 5 && editDistance(x, y) === 1) return 0.9;
+  return 0;
+}
+
+// ---- look-alike letters: used ONLY to describe a suspicious name to the officer, never to match one ----
+const CONFUSABLE: Record<string, string> = {
+  а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о: "o", р: "p", с: "c", т: "t", у: "y", х: "x", і: "i", ј: "j", ѕ: "s",
+  Р: "P", А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", С: "C", Т: "T", Х: "X", У: "Y", І: "I",
+  α: "a", ο: "o", ρ: "p", ν: "v", ι: "i", τ: "t", Α: "A", Β: "B", Ε: "E", Ι: "I", Κ: "K", Μ: "M", Ν: "N", Ο: "O", Ρ: "P", Τ: "T",
+};
+
+export function skeleton(name: string): string {
+  return [...name.normalize("NFKC")].map((ch) => CONFUSABLE[ch] ?? ch).join("").toLowerCase();
+}
+
+export function scriptsIn(name: string): string[] {
+  const found = new Set<string>();
+  for (const ch of name) {
+    if (/\p{Script=Latin}/u.test(ch)) found.add("Latin");
+    else if (/\p{Script=Cyrillic}/u.test(ch)) found.add("Cyrillic");
+    else if (/\p{Script=Greek}/u.test(ch)) found.add("Greek");
+  }
+  return [...found];
+}

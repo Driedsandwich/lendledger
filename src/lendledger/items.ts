@@ -1,0 +1,167 @@
+// D2: which item(s) does the message name? Structured matcher over the catalog's names and aliases only.
+//
+//  - Each alias phrase is scored by the share of its (weighted) words that the message contains.
+//    A word that appears in the aliases of several items ("canon", "kit", "mic", "rode") is generic and weighs 0.1;
+//    a word that only one item has weighs 1. So "the kit" scores both kits low and equal, while "arduino kit" is
+//    decided by "arduino".
+//  - An item counts as NAMED when its score is >= 0.5. Several named items = several mentions (split into separate
+//    decisions). If two items are named by the same words, that is ambiguity, not two items.
+//  - Confidence of a mention = its score minus the best score of any item that is NOT named. A tie means 0.
+//  - Only the catalog's names and aliases are used: not the parts list, not who holds what, not the sender.
+//    (Using the holder would "fix" an unclear message by guessing; the officer should see those.)
+import type { Quote } from "../core";
+import { quoteOf, stem, tokenSimilarity, tokenize } from "./text";
+import type { CatalogItem } from "./types";
+
+export const NAMED_THRESHOLD = 0.5;
+const GENERIC_WEIGHT = 0.1;
+const MAX_ITEMS_PER_MESSAGE = 4;
+
+export interface ItemIndex {
+  items: CatalogItem[];
+  weight: Map<string, number>;
+  phrases: { item_id: string; phrase: string; tokens: string[] }[];
+}
+
+export function buildIndex(items: CatalogItem[]): ItemIndex {
+  const owners = new Map<string, Set<string>>();
+  const phrases: ItemIndex["phrases"] = [];
+  for (const item of items) {
+    for (const phrase of [item.name, ...item.aliases]) {
+      const tokens = tokenize(phrase)
+        .map((t) => stem(t.text))
+        .filter((t) => t.length >= 2 || /\d/.test(t));
+      if (tokens.length === 0) continue;
+      phrases.push({ item_id: item.id, phrase, tokens });
+      for (const t of tokens) {
+        if (!owners.has(t)) owners.set(t, new Set());
+        owners.get(t)!.add(item.id);
+      }
+    }
+  }
+  const weight = new Map<string, number>();
+  for (const [t, set] of owners) weight.set(t, set.size >= 2 ? GENERIC_WEIGHT : 1);
+  return { items, weight, phrases };
+}
+
+interface Scored {
+  item_id: string;
+  score: number;
+  phrase: string;
+  tokenIdx: number[]; // message tokens that carried the match
+  start: number;
+  end: number;
+}
+
+function scoreItems(text: string, index: ItemIndex): Scored[] {
+  const toks = tokenize(text);
+  const best = new Map<string, Scored>();
+  for (const p of index.phrases) {
+    let got = 0;
+    let total = 0;
+    const idx: number[] = [];
+    for (const pt of p.tokens) {
+      const w = index.weight.get(pt) ?? 1;
+      total += w;
+      let bestSim = 0;
+      let bestI = -1;
+      toks.forEach((mt, i) => {
+        if (mt.text.length < 2 && !/\d/.test(mt.text)) return;
+        const sim = tokenSimilarity(mt.text, pt);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestI = i;
+        }
+      });
+      if (bestSim > 0) {
+        got += w * bestSim;
+        idx.push(bestI);
+      }
+    }
+    const score = total > 0 ? got / total : 0;
+    const cur = best.get(p.item_id);
+    if (!cur || score > cur.score) {
+      const spanToks = idx.map((i) => toks[i]!);
+      best.set(p.item_id, {
+        item_id: p.item_id,
+        score,
+        phrase: p.phrase,
+        tokenIdx: idx,
+        start: spanToks.length ? Math.min(...spanToks.map((t) => t.start)) : 0,
+        end: spanToks.length ? Math.max(...spanToks.map((t) => t.end)) : 0,
+      });
+    }
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score || a.item_id.localeCompare(b.item_id));
+}
+
+export interface ItemMention {
+  item_id: string;
+  score: number;
+  margin: number;
+  matched_phrase: string;
+  quote: Quote;
+}
+
+export interface Candidate {
+  item_id: string;
+  score: number;
+  quote: Quote | null;
+}
+
+export interface Resolution {
+  mentions: ItemMention[]; // empty when nothing could be decided
+  unresolved: null | "no_item_named" | "only_generic_words" | "ambiguous" | "too_many_items";
+  candidates: Candidate[]; // what the officer or the sender can pick from
+  margin: number; // top-1 minus top-2 (0 when tied); the confidence of an unresolved decision
+}
+
+export function resolveItems(text: string, index: ItemIndex): Resolution {
+  const ranked = scoreItems(text, index);
+  const named = ranked.filter((r) => r.score >= NAMED_THRESHOLD);
+  const cand = (r: Scored): Candidate => ({ item_id: r.item_id, score: round(r.score), quote: r.tokenIdx.length ? quoteOf(text, r.start, r.end) : null });
+
+  if (named.length === 0) {
+    const top = ranked[0];
+    const close = ranked.filter((r) => r.score >= 0.05 && top && top.score - r.score <= 0.15).slice(0, 4);
+    return {
+      mentions: [],
+      unresolved: top && top.score >= 0.05 ? "only_generic_words" : "no_item_named",
+      candidates: close.map(cand),
+      margin: top ? round(top.score - (ranked[1]?.score ?? 0)) : 0,
+    };
+  }
+
+  // two items named by the same words are ambiguous, not two items
+  const accepted: Scored[] = [];
+  for (const n of named) {
+    const clash = accepted.find((a) => a.tokenIdx.some((i) => n.tokenIdx.includes(i)));
+    if (!clash) {
+      accepted.push(n);
+    } else if (clash.score - n.score < 0.2) {
+      return { mentions: [], unresolved: "ambiguous", candidates: [clash, n].map(cand), margin: round(Math.abs(clash.score - n.score)) };
+    }
+  }
+  if (accepted.length > MAX_ITEMS_PER_MESSAGE) {
+    return { mentions: [], unresolved: "too_many_items", candidates: accepted.map(cand), margin: 0 };
+  }
+  const acceptedIds = new Set(accepted.map((a) => a.item_id));
+  const others = ranked.filter((r) => !acceptedIds.has(r.item_id));
+  const bestOther = others[0]?.score ?? 0;
+  return {
+    mentions: accepted.map((a) => ({
+      item_id: a.item_id,
+      score: round(a.score),
+      margin: round(a.score - bestOther),
+      matched_phrase: a.phrase,
+      quote: quoteOf(text, a.start, a.end),
+    })),
+    unresolved: null,
+    candidates: accepted.map(cand),
+    margin: round(Math.min(...accepted.map((a) => a.score)) - bestOther),
+  };
+}
+
+function round(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
