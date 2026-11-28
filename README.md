@@ -37,7 +37,7 @@ npm run build:web     # writes web/dist/ (index.html, app.js, style.css, palette
 npm run serve:web     # optional: http://127.0.0.1:8137/ ; GitHub Pages needs no server
 ```
 
-- The page is checked against the CLI: `web/test/parity.test.mjs` runs the single-message fixed cases through the page code and through `dist/cli.js ingest --dry-run --json` and requires identical decisions, ids, hand-off notes and ledger actions. `web/test/sha256.test.mjs` checks the page's own SHA-256 against Node's.
+- The page is checked against the CLI: `web/test/parity.test.mjs` runs the single-message fixed cases and the three sample exports through the page code and through `dist/cli.js ingest --dry-run --json` and requires identical decisions, ids, hand-off notes and ledger actions. `web/test/sha256.test.mjs` checks the page's own SHA-256 against Node's.
 - Writes to a real GitHub ledger happen only from the CLI with the owner's token (`--backend github`). The page keeps its ledger in memory; "Export ledger JSON" saves a copy to your computer.
 - Plan and first-sight fixes: `docs/UI_PLAN.md`. Screens at 1440 and 390 px: `docs/screens/`.
 - To publish: serve `web/dist/` with GitHub Pages. The root `.gitignore` ignores `dist/` (so `web/dist/` is not committed); build it in a Pages workflow, or decide to commit it.

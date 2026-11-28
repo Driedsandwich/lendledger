@@ -25,7 +25,7 @@ pre { overflow: auto; background: var(--surface); border: 1px solid var(--border
 .btn[disabled] { opacity: .5; cursor: not-allowed; }
 .btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .btn-primary:hover { background: var(--accent); filter: brightness(1.15); }
-.btn-danger { color: var(--danger); border-color: var(--danger); }
+.btn-danger { color: var(--text); border-color: var(--danger); border-width: 2.5px; }
 .btn-small { min-height: 30px; padding: 3px 10px; font-size: 13px; }
 .btn[aria-pressed="true"] { background: var(--surface-strong); }
 
@@ -131,6 +131,8 @@ body[data-layout="wide"] .page { height: 100%; overflow: auto; }
 .kind-rule { border-color: var(--decision-1); border-radius: 3px; }
 .kind-matcher { border-color: var(--decision-2); border-radius: 999px; }
 .kind-llm { border-color: var(--decision-3); border-style: dashed; border-radius: 3px 10px 3px 10px; }
+.kind-action { border-color: var(--decision-1); border-radius: 3px; }
+.kind-undo { border-color: var(--accent); border-style: double; border-width: 4px; border-radius: 3px; padding: 0 6px; }
 .kind-none { border-style: dotted; color: var(--text-muted); font-weight: 600; }
 .conf { display: inline-flex; align-items: center; gap: 6px; }
 .conf-num { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
@@ -170,7 +172,7 @@ body[data-layout="wide"] .page { height: 100%; overflow: auto; }
 .btn-send { min-width: 96px; }
 .status { font-size: 13.5px; color: var(--text-muted); margin: 8px 0 0; }
 .status:empty { display: none; }
-.status[data-tone="error"] { color: var(--danger); font-weight: 600; }
+.status[data-tone="error"] { color: var(--text); font-weight: 600; border-left: 5px solid var(--danger); padding-left: 8px; }
 
 /* ---------- right: inventory ---------- */
 .inv-title { font-size: 21px; font-weight: 700; }
@@ -228,7 +230,8 @@ dialog::backdrop { background: var(--text); opacity: .45; }
 .world label { display: grid; gap: 4px; margin-top: 8px; font-weight: 600; font-size: 14px; }
 .check { display: flex; gap: 8px; font-size: 13.5px; align-items: flex-start; }
 .check input { margin-top: 3px; }
-.error { color: var(--danger); font-weight: 600; font-size: 14px; }
+.error { color: var(--text); font-weight: 600; font-size: 14px; }
+.error:not(:empty) { border-left: 5px solid var(--danger); padding-left: 8px; }
 .dialog-actions { display: flex; gap: 8px; align-items: center; }
 .spacer { flex: 1; }
 
@@ -281,3 +284,8 @@ dialog::backdrop { background: var(--text); opacity: .45; }
   .how-table th, .how-table td { padding: 6px; }
   .nav-btn:hover:not([aria-current="page"]) { border-bottom-color: transparent; }
 }
+
+.long-text { font-size: 13.5px; }
+.long-text pre { max-height: 220px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.officer-only.compact { border: 0; padding: 0 2px; font-size: 13px; color: var(--text-muted); gap: 4px 10px; background: transparent; }
+.officer-only.compact strong { color: var(--text); }

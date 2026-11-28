@@ -171,12 +171,15 @@ function handoffBlock(entryN: number, hand: HandoffEntry): HTMLElement {
     }
     if (approvable && ui.editing.has(hand.id)) {
       const u0 = proposal!.units![0]!;
+      const several = (proposal!.units?.length ?? 0) > 1;
       const itemSel = h("select", { "data-edit": "item", "data-id": hand.id, "data-key": `edit-item-${hand.id}`, "aria-label": "Item" },
         ...(u0.item_id ? [] : [h("option", { value: "" }, "Pick the item...")]),
         ...s.catalog.map((c) => h("option", { value: c.id, selected: (edits.items?.[0] ?? u0.item_id) === c.id }, `${c.id} ${c.name}`)));
       const condSel = h("select", { "data-edit": "condition", "data-id": hand.id, "data-key": `edit-cond-${hand.id}`, "aria-label": "Condition" },
         ...(["ok", "parts_missing", "damaged", "unknown"] as Condition[]).map((c) => h("option", { value: c, selected: (edits.condition ?? u0.condition ?? "unknown") === c }, COND_WORD[c])));
-      wrap.append(h("div", { class: "edit-row" }, h("label", {}, "Item ", itemSel), proposal!.units![0]!.plan_kind === "borrow" ? null : h("label", {}, "Condition ", condSel)));
+      wrap.append(h("div", { class: "edit-row" },
+        several ? h("span", { class: "muted" }, "This request names several items; Edit can change the condition for all of them, not the items.") : h("label", {}, "Item ", itemSel),
+        proposal!.units![0]!.plan_kind === "borrow" ? null : h("label", {}, "Condition ", condSel)));
     }
     wrap.append(h("div", { class: "actions" },
       approvable ? h("button", { type: "button", class: "btn btn-primary", "data-act": "approve", "data-id": hand.id, "data-n": entryN, disabled: !pv.ok }, h("span", { "aria-hidden": "true" }, "✓ "), "Approve") : null,
@@ -193,7 +196,7 @@ function undoBlock(entryN: number, actionIds: string[], undone: string[]): HTMLE
   if (actionIds.length === 0) return null;
   const todo = actionIds.filter((a) => !undone.includes(a));
   if (todo.length === 0) return h("div", { class: "why done" }, h("span", { class: "mark", "aria-hidden": "true" }, "↶"), "Undone with a compensating event; the original stays in the log.");
-  if (!isOfficer()) return officerOnly();
+  if (!isOfficer()) return h("div", { class: "officer-only compact" }, h("strong", {}, "Undo: Officer only."), h("span", { class: "action-id" }, `action ${todo.join(", ")}`));
   return h("div", { class: "actions" },
     h("span", { class: "action-id" }, `action ${todo.join(", ")}`),
     h("button", { type: "button", class: "btn", "data-act": "undo", "data-n": entryN, "data-ids": todo.join(",") }, h("span", { "aria-hidden": "true" }, "↶ "), "Undo"));
@@ -218,7 +221,11 @@ function messageCard(e: MessageEntry, latestN: number): HTMLElement {
     h("span", { class: "avatar", "aria-hidden": "true" }, initials(sender ?? "?")),
     h("span", { class: "who" }, nameBlock(sender), h("span", { class: "time" }, fmtStamp(r.message.timestamp, e.at))),
     badgeEl(b)));
-  card.append(h("p", { class: "msg" }, r.message.text));
+  const full = r.message.text;
+  if (full.length > 400) {
+    card.append(h("p", { class: "msg" }, full.slice(0, 280) + "…"),
+      h("details", { class: "long-text" }, h("summary", {}, `Long message: ${full.length} characters, stored whole. Show all`), h("pre", {}, full)));
+  } else card.append(h("p", { class: "msg" }, full));
   if (open) {
     card.append(h("div", { class: "decisions" },
       h("h4", {}, `Decisions (${rows.length})`, h("span", { class: "muted" }, " · in the order the engine takes them")),
@@ -346,7 +353,7 @@ function eventLines(): HTMLElement[] {
       return `${c.entity} v${c.version_before}→v${c.version_after}: ${b === null ? "opened" : a && a.returned_at ? "closed" : "changed"}`;
     });
     return h("li", { class: "ev" },
-      h("div", {}, h("span", { class: `kind ${ev.type === "compensation" ? "kind-llm" : "kind-rule"}` }, ev.type === "compensation" ? "UNDO" : "ACTION"), h("code", {}, ev.id), ` by ${ev.actor} at ${fmtClock(ev.at)}`),
+      h("div", {}, h("span", { class: `kind ${ev.type === "compensation" ? "kind-undo" : "kind-action"}` }, ev.type === "compensation" ? "UNDO" : "ACTION"), h("code", {}, ev.id), ` by ${ev.actor} at ${fmtClock(ev.at)}`),
       h("div", {}, ev.summary),
       h("ul", { class: "notes" }, ...changes.map((c) => h("li", {}, c)), ev.source ? h("li", {}, `quoted span: "${ev.source.quote}"`) : null),
       h("details", {}, h("summary", {}, "Raw event"), h("pre", {}, JSON.stringify(ev, null, 2))));

@@ -225,7 +225,7 @@ export class Session {
         else if (u.plan_kind === "return") planned = planReturn(this.engine.ledger, u.item_id, condition, u.quote, at);
         else planned = planDamage(this.engine.ledger, u.item_id, condition, u.quote);
       } catch (err) {
-        return { ok: false, reason: `the ledger moved on: ${err instanceof Error ? err.message : String(err)}` };
+        return { ok: false, reason: `cannot be applied that way: ${err instanceof Error ? err.message : String(err)}` };
       }
       const before = readItem(this.engine.ledger, u.item_id).data;
       const itemChange = planned.changes.find((c) => c.entity === `item:${u.item_id}`);
@@ -358,7 +358,7 @@ export class Session {
       case "answered":
         return "Answered from the ledger. Nothing written.";
       case "noop":
-        return "Not about equipment. Nothing written.";
+        return "No borrow, return or damage report was found in this message. Nothing written.";
       case "duplicate":
         return "Already handled earlier. Nothing new was done.";
       case "conflict":

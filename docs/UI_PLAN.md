@@ -50,3 +50,5 @@ What a judge must be able to do in the first minute: type or paste their own cha
 - The sample showed 4 people and 6 items; the page uses the owner's starter catalog (12 items) and roster (8 people).
 - Added: a "Use your own roster and catalog (JSON)" box inside Paste chat, so a judge's own names and items can be tried, and an "Other" filter so the counts add up to All.
 - The status line ("Processed 8 messages: ...") sits above the timeline, not under the composer.
+- A long message (over 400 characters) is shown as its first 280 characters with a "Show all" fold; it is still stored whole.
+- On an applied card a non-officer sees one short line "Undo: Officer only" instead of the full block; the full "Officer only" block with the "Act as ..." button is kept for cards waiting for review.

@@ -12,7 +12,7 @@ import { bundleWeb, root } from "../../scripts/webbundle.mjs";
 const fixed = (f) => join(root, "tests/fixed", f);
 const CASES = JSON.parse(readFileSync(fixed("cases.json"), "utf8"));
 const WORLD = { catalog: JSON.parse(readFileSync(fixed("catalog.json"), "utf8")), roster: JSON.parse(readFileSync(fixed("roster.json"), "utf8")) };
-const TMP = join(root, ".tmp/web-parity");
+const TMP = join(root, "web/.tmp/web-parity"); // ignored by the repo .gitignore (.tmp/)
 let S; // the bundled page module
 
 before(async () => {
@@ -120,3 +120,24 @@ test("html in chat text stays text data: nothing in the view model is markup", a
   const [e] = (await session.send("Ananya Iyer", "<img src=x onerror=alert(1)> can I borrow the tripod", { stamp: "2026-11-28T10:00" })).entries;
   assert.equal(e.result.message.text.startsWith("<img"), true); // kept verbatim; the page sets it with textContent
 });
+
+// The three sample exports (not written by the page's builder): many messages, several senders, a system line, unknown names.
+for (const f of ["export_bracket", "export_dash", "followup_return"]) {
+  test(`page equals CLI on the whole sample export ${f}.txt`, async () => {
+    const file = join(root, "tests/samples", `${f}.txt`);
+    const raw = readFileSync(file, "utf8");
+    const out = JSON.parse(execFileSync("node", [join(root, "dist/cli.js"), "ingest", file, "--dry-run", "--json", "--sender", "Meera Patel", "--data", join(TMP, "state_" + f)], { encoding: "utf8" }));
+    const session = await S.Session.create({ catalog: JSON.parse(readFileSync(join(root, "tests/samples/catalog.json"), "utf8")), roster: JSON.parse(readFileSync(join(root, "tests/samples/roster.json"), "utf8")) });
+    const sent = await session.send("Meera Patel", raw, { stamp: null, addUnknown: false });
+    assert.equal(sent.entries.length, out.results.length);
+    assert.equal(sent.skippedSystemLines, out.skipped.filter((x) => x.reason.startsWith("system")).length);
+    sent.entries.forEach((e, i) => {
+      const ref = out.results[i];
+      assert.deepEqual(e.result.d, ref.d, `message ${i + 1} D1..D5`);
+      assert.equal(e.result.policy_row, ref.policy_row);
+      assert.equal(e.result.outcome, ref.outcome);
+      assert.deepEqual(strip(e.result.decisions), strip(ref.decisions));
+      assert.equal(normReply(ref.reply.text), e.result.reply.text);
+    });
+  });
+}
