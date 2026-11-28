@@ -8,15 +8,15 @@
   --text-muted: #595247;
   --accent: #263D5D;
   --on-accent: #FFFFFF;
-  --success: #286239;
+  --success: #537653;
   --on-success: #FFFFFF;
   --danger: #912B2E;
   --on-danger: #FFFFFF;
-  --warning: #A14516;
+  --warning: #96601B;
   --on-warning: #FFFFFF;
   --focus: #165E9D;
   --decision-1: #006266;
-  --decision-2: #652D51;
+  --decision-2: #662144;
   --decision-3: #624800;
 }
 
@@ -75,3 +75,11 @@
 
 /* audit:group inventory-states
    --success --danger --warning */
+
+/* Always show the visible label and icon shape beside the role color.
+   --decision-1  Applied       square with a check mark
+   --decision-2  Refused       octagon with a horizontal bar
+   --decision-3  Escalated     upward arrow
+   --success     Success       circle with a check mark
+   --danger      Danger        diamond with an exclamation mark
+   --warning     Needs review  triangle with an exclamation mark */
