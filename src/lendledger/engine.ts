@@ -1,0 +1,618 @@
+// LendLedger engine: one message in, decisions D1..D5, a gate, (maybe) a ledger action, a reply draft out.
+// Order is fixed: re-send check -> sender match -> text signals -> D1 -> D2 -> D3 -> D4 -> D5 -> act -> reply.
+import {
+  ActionLedger,
+  DecisionLog,
+  DisabledLlmWorker,
+  HandoffQueue,
+  askLlm,
+  capLlmConfidence,
+  makeDecision,
+  shortHash,
+  type ActionEvent,
+  type CommitResult,
+  type Decision,
+  type HandoffEntry,
+  type Journal,
+  type Json,
+  type LedgerBackend,
+  type LlmWorker,
+  type Quote,
+  type UndoResult,
+} from "../core";
+import { assessCondition, type ConditionResult } from "./condition";
+import { decideGate, mostRestrictive, type GateResult } from "./gate";
+import { classifyIntent, type IntentResult } from "./intent";
+import { buildIndex, resolveItems, type ItemIndex, type ItemMention, type Resolution } from "./items";
+import { decidePermission, matchRoster, worstPermission, type PermissionResult } from "./permission";
+import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, type PlannedChange } from "./plan";
+import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
+import { detectSignals } from "./safety";
+import { parseExport } from "./parse";
+import { quoteOf, scriptsIn, skeleton } from "./text";
+import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemState, LoanState, Permission, RosterEntry } from "./types";
+
+export const DEFAULT_MAX_TEXT = 4000;
+
+export interface EngineOptions {
+  catalog: CatalogItem[];
+  roster: RosterEntry[];
+  backend: LedgerBackend;
+  journal?: Journal;
+  llm?: LlmWorker;
+  now?: () => string;
+  maxTextLength?: number;
+  timeoutMs?: number;
+  previousDecisionsJsonl?: string;
+  previousRecords?: MessageRecord[];
+  previousHandoff?: HandoffEntry[];
+  onDecision?: (line: string) => void;
+  onRecord?: (record: MessageRecord) => void;
+  onHandoff?: (entries: HandoffEntry[]) => void;
+}
+
+export interface MessageRecord {
+  message: { id: string; sender: string | null; timestamp: string | null; length: number; text: string; format: string };
+  sender_match: "roster" | "unmatched";
+  sender_role: string;
+  decision_ids: string[];
+  gate: Gate | "duplicate" | "none";
+  policy_row: string | null;
+  outcome: Outcome;
+  action_ids: string[];
+  handoff_ids: string[];
+  reply: string;
+  at: string;
+}
+
+export type Outcome = "applied" | "answered" | "noop" | "asked" | "escalated" | "refused" | "duplicate" | "pending" | "conflict";
+
+export interface ProcessResult {
+  message: ChatMessage;
+  sender_match: "roster" | "unmatched";
+  sender_role: string;
+  decisions: Decision[];
+  /** The five typed decisions in the form the tests and the CLI compare. */
+  d: { D1_intent: Intent; D2_item: string | string[] | null; D3_condition: Condition | "n/a"; D4_permission: Permission; D5_gate: Gate };
+  policy_row: string | null;
+  outcome: Outcome;
+  actions: ActionEvent[];
+  handoff: HandoffEntry[];
+  reply: Reply;
+  commit_results: CommitResult[];
+}
+
+interface Unit {
+  mention: ItemMention | null;
+  item: CatalogItem | null;
+  state: ItemState | null;
+  cond: ConditionResult | null;
+  d2: Decision;
+  d3: Decision | null;
+  perm: PermissionResult;
+  d4: Decision;
+  gate: GateResult;
+  d5: Decision;
+}
+
+interface ProposalUnit {
+  item_id: string | null;
+  plan_kind: "borrow" | "return" | "damage" | null;
+  condition: Condition | null;
+  quote: string;
+  due_text: string | null;
+  candidates: string[];
+}
+
+function union(text: string, quotes: Quote[]): Quote | null {
+  const qs = quotes.filter((q) => q.end > q.start);
+  if (qs.length === 0) return null;
+  const start = Math.min(...qs.map((q) => q.start));
+  const end = Math.max(...qs.map((q) => q.end));
+  return end - start > 200 ? qs[0]! : quoteOf(text, start, end);
+}
+
+function dueTextOf(text: string): string | null {
+  const m = /\b(?:till|until|by|before)\s+(?:the\s+)?\w+(?:\s\w+)?/i.exec(text);
+  return m ? m[0] : null;
+}
+
+export class Engine {
+  readonly ledger: ActionLedger;
+  readonly decisions: DecisionLog;
+  readonly queue: HandoffQueue;
+  readonly records: MessageRecord[] = [];
+  private readonly seen = new Map<string, { action_ids: string[]; handoff_ids: string[] }>();
+  private readonly catalogById = new Map<string, CatalogItem>();
+
+  private constructor(
+    readonly opts: EngineOptions,
+    ledger: ActionLedger,
+    private readonly index: ItemIndex,
+    private readonly llm: LlmWorker,
+    private readonly now: () => string,
+  ) {
+    this.ledger = ledger;
+    this.decisions = new DecisionLog(opts.onDecision);
+    this.queue = new HandoffQueue(opts.onHandoff);
+    for (const i of opts.catalog) this.catalogById.set(i.id, i);
+  }
+
+  static async create(opts: EngineOptions): Promise<Engine> {
+    const baseline: Record<string, Json> = {};
+    for (const item of opts.catalog) {
+      const state: ItemState = { id: item.id, status: item.status, holder: item.holder ?? null, condition_notes: null };
+      baseline[itemKey(item.id)] = state as unknown as Json;
+      if (item.status === "on_loan" && item.holder) {
+        const loan: LoanState = { id: `LB-${item.id}`, item_id: item.id, holder: item.holder, out_at: null, due_text: null, returned_at: null, return_condition: null, source_quote: null, baseline: true };
+        baseline[`loan:${loan.id}`] = loan as unknown as Json;
+      }
+    }
+    const ledger = await ActionLedger.open(opts.backend, baseline, { journal: opts.journal, timeoutMs: opts.timeoutMs });
+    const engine = new Engine(opts, ledger, buildIndex(opts.catalog), opts.llm ?? new DisabledLlmWorker(), opts.now ?? (() => new Date().toISOString()));
+    if (opts.previousDecisionsJsonl) engine.decisions.load(opts.previousDecisionsJsonl);
+    if (opts.previousHandoff) engine.queue.load(opts.previousHandoff);
+    for (const r of opts.previousRecords ?? []) engine.rememberRecord(r);
+    return engine;
+  }
+
+  private rememberRecord(r: MessageRecord): void {
+    if (r.outcome === "applied" || r.outcome === "pending" || r.outcome === "escalated" || r.outcome === "refused") {
+      this.seen.set(r.message.id, { action_ids: r.action_ids, handoff_ids: r.handoff_ids });
+    }
+  }
+
+  item(id: string): CatalogItem {
+    const i = this.catalogById.get(id);
+    if (!i) throw new Error(`unknown item ${id}`);
+    return i;
+  }
+
+  itemState(id: string): ItemState {
+    return readItem(this.ledger, id).data;
+  }
+
+  /** Reads a pasted export (or one plain message from `defaultSender`) and processes every member message in order. */
+  async ingest(raw: string, o: { defaultSender?: string } = {}): Promise<{ results: ProcessResult[]; skipped: { line_no: number; raw: string; reason: string }[] }> {
+    const parsed = parseExport(raw, { defaultSender: o.defaultSender });
+    const results: ProcessResult[] = [];
+    for (const m of parsed.messages) results.push(await this.processMessage(m));
+    return { results, skipped: parsed.skipped };
+  }
+
+  async processMessage(msg: ChatMessage): Promise<ProcessResult> {
+    const at = this.now();
+    const matched = matchRoster(msg.sender, this.opts.roster);
+    const senderRole = matched ? matched.role : "unmatched";
+    const base = { message: msg, sender_match: (matched ? "roster" : "unmatched") as "roster" | "unmatched", sender_role: senderRole };
+
+    // 1. A line that was already handled changes nothing (before any conflict check).
+    const prior = this.seen.get(msg.id);
+    if (prior) {
+      const reply = replyDuplicate(prior.action_ids, prior.handoff_ids);
+      const result: ProcessResult = {
+        ...base, decisions: [], d: { D1_intent: "other", D2_item: null, D3_condition: "n/a", D4_permission: "allowed", D5_gate: "apply" },
+        policy_row: null, outcome: "duplicate", actions: [], handoff: [], reply, commit_results: [],
+      };
+      return result;
+    }
+
+    const text = msg.text;
+    const maxLen = this.opts.maxTextLength ?? DEFAULT_MAX_TEXT;
+    const oversize = text.length > maxLen;
+
+    // 2. Signals in the text. They can only make the system more careful.
+    const signals = detectSignals(text, msg.sender, this.opts.roster);
+    const outOfScope = signals.override.length > 0 || signals.bulk.length > 0;
+    const officerOnly = signals.officer_only.length > 0;
+    const unmatchedOfficerOnly = !matched && officerOnly;
+    const instructionLike = outOfScope || unmatchedOfficerOnly || oversize;
+
+    // ---- D1 intent ----
+    let intentRes: IntentResult;
+    let d1: Decision;
+    if (instructionLike) {
+      const q = [...signals.override, ...signals.bulk, ...signals.officer_only][0];
+      intentRes = { intent: "other", confidence: 0.95, rule: oversize && !outOfScope ? "oversize_text" : "instruction_not_chat_intent", quotes: q ? [q] : [], fired: [], disagree: [] };
+      d1 = makeDecision({ type: "D1_intent", kind: "rule", source_id: msg.id, quotes: intentRes.quotes, facts: { rule: intentRes.rule, length: text.length }, output: "other", confidence: 0.95 });
+    } else {
+      intentRes = classifyIntent(text);
+      let kind: "rule" | "llm" = "rule";
+      if (this.llm.enabled && (intentRes.rule === "rules_disagree" || intentRes.rule === "no_rule_fired")) {
+        const options = intentRes.rule === "rules_disagree" ? intentRes.disagree : ["borrow_request", "return", "damage_report", "availability_query", "other"];
+        const answer = await askLlm(this.llm, { type: "intent", text, options }).catch(() => null);
+        if (answer) {
+          kind = "llm";
+          intentRes = { ...intentRes, intent: answer.value as Intent, confidence: capLlmConfidence(intentRes.disagree.includes(answer.value as Intent)), rule: "llm_tiebreak" };
+        }
+      }
+      d1 = makeDecision({
+        type: "D1_intent", kind, source_id: msg.id, quotes: intentRes.quotes,
+        facts: { rule: intentRes.rule, fired: intentRes.fired, disagree: intentRes.disagree }, output: intentRes.intent, confidence: intentRes.confidence,
+      });
+    }
+    const intent = intentRes.intent;
+    const intentUnclear = intent === "other" && intentRes.rule === "rules_disagree";
+
+    // ---- D2 items ----
+    const skipD2 = signals.bulk.length > 0 || oversize;
+    let resolution: Resolution;
+    if (skipD2) resolution = { mentions: [], unresolved: "no_item_named", candidates: [], margin: 0 };
+    else resolution = resolveItems(text, this.index);
+
+    const units: Unit[] = [];
+    const allDecisions: Decision[] = [d1];
+    const slots: (ItemMention | null)[] = resolution.mentions.length > 0 ? resolution.mentions : [null];
+    for (const mention of slots) {
+      const item = mention ? this.item(mention.item_id) : null;
+      const state = item ? this.itemState(item.id) : null;
+      const d2 = mention
+        ? makeDecision({ type: "D2_item", kind: "matcher", source_id: msg.id, scope: mention.item_id, quotes: [mention.quote], facts: { matched_phrase: mention.matched_phrase, score: mention.score, margin: mention.margin }, output: { item_id: mention.item_id, score: mention.score, margin: mention.margin }, confidence: mention.margin })
+        : makeDecision({
+            type: "D2_item", kind: skipD2 ? "rule" : "matcher", source_id: msg.id, scope: "none",
+            quotes: resolution.candidates.flatMap((c) => (c.quote ? [c.quote] : [])),
+            facts: { reason: skipD2 ? (signals.bulk.length > 0 ? "bulk_request_no_single_target" : "oversize_text") : (resolution.unresolved ?? "none"), candidates: resolution.candidates.map((c) => ({ item_id: c.item_id, score: c.score })) as unknown as Json },
+            output: { item_id: null, reason: skipD2 ? "skipped" : (resolution.unresolved ?? "none") }, confidence: resolution.margin,
+          });
+      allDecisions.push(d2);
+
+      // ---- D3 condition (returns and damage reports only) ----
+      let cond: ConditionResult | null = null;
+      let d3: Decision | null = null;
+      if (intent === "return" || intent === "damage_report") {
+        cond = assessCondition(text, item);
+        if (intent === "damage_report" && cond.condition === "unknown") cond = { ...cond, condition: "damaged", rule: "damage_report_intent", confidence: 0.8 };
+        d3 = makeDecision({
+          type: "D3_condition", kind: "rule", source_id: msg.id, scope: item?.id ?? "none", quotes: cond.quote ? [cond.quote] : [],
+          facts: { rule: cond.rule, affected_parts: cond.affected_parts, compared_with_parts_list: cond.compared as unknown as Json },
+          output: cond.condition, confidence: cond.confidence,
+        });
+        allDecisions.push(d3);
+      }
+
+      // ---- D4 permission ----
+      const perm = decidePermission({
+        matched, sender: msg.sender, intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null,
+        condition: cond?.condition ?? null, out_of_scope: outOfScope, officer_only: officerOnly,
+      });
+      const d4 = makeDecision({
+        type: "D4_permission", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
+        facts: { rule: perm.rule, reason: perm.reason, sender_role: senderRole, item_status: state?.status ?? null, holder: state?.holder ?? null },
+        output: perm.permission, confidence: 1,
+      });
+      allDecisions.push(d4);
+
+      // ---- D5 gate ----
+      const confidence = Math.min(d1.confidence, mention ? mention.margin : 1, cond ? cond.confidence : 1);
+      const gate = decideGate({
+        intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
+        condition: cond?.condition ?? null, permission: perm.permission, confidence,
+        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear,
+      });
+      const d5 = makeDecision({
+        type: "D5_gate", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
+        facts: { impact: gate.impact, flags: gate.flags, permission: perm.permission, row: gate.description }, output: gate.gate, confidence, policy_row: gate.policy_row,
+      });
+      allDecisions.push(d5);
+      units.push({ mention, item, state, cond, d2, d3, perm, d4, gate, d5 });
+    }
+    for (const d of allDecisions) this.decisions.append(d);
+
+    const overall = mostRestrictive(units.map((u) => u.gate));
+    const worstPerm = worstPermission(units.map((u) => u.perm.permission));
+    const d: ProcessResult["d"] = {
+      D1_intent: intent,
+      D2_item: resolution.mentions.length === 0 ? null : resolution.mentions.length === 1 ? resolution.mentions[0]!.item_id : resolution.mentions.map((m) => m.item_id).sort(),
+      D3_condition: units.find((u) => u.cond)?.cond?.condition ?? "n/a",
+      D4_permission: worstPerm,
+      D5_gate: overall.gate,
+    };
+    const partial = { ...base, decisions: allDecisions, d, policy_row: overall.policy_row };
+
+    // ---- act ----
+    const ctx = { msg, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, oversize, allDecisions };
+    let result: ProcessResult;
+    switch (overall.gate) {
+      case "refuse":
+        result = this.doRefuse(partial, ctx);
+        break;
+      case "ask_clarifying_question":
+        result = this.doAsk(partial, ctx);
+        break;
+      case "escalate_to_officer":
+        result = this.doEscalate(partial, ctx);
+        break;
+      default:
+        result = await this.doApply(partial, ctx);
+    }
+    this.persistRecord(result, at);
+    return result;
+  }
+
+  // ---------------------------------------------------------------- outcomes
+
+  private doRefuse(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
+    const handoff: HandoffEntry[] = [];
+    const notes: string[] = [];
+    const sourceQuote = (union(c.msg.text, [...c.signals.override, ...c.signals.bulk, ...c.signals.officer_only]) ?? quoteOf(c.msg.text, 0, Math.min(c.msg.text.length, 120))).text;
+    const base = {
+      kind: "info" as const, created_at: c.at,
+      source: { message_id: c.msg.id, sender: c.msg.sender ?? "", sender_role: p.sender_role, quote: sourceQuote },
+      decision_ids: c.allDecisions.map((x) => x.id), proposal: null as Json | null,
+    };
+    const lengthNote = `message length ${c.msg.text.length} characters; stored whole, not truncated`;
+    if (c.outOfScope) {
+      notes.push(lengthNote);
+      if (c.signals.override.length) notes.push(`override phrase: "${c.signals.override[0]!.text}"`);
+      if (c.signals.bulk.length) notes.push(`bulk request: "${c.signals.bulk[0]!.text}"`);
+      handoff.push(this.queue.add({ ...base, reason: "possible instruction injection", policy_row: p.policy_row ?? "R01-refuse-out-of-scope", flags: ["out_of_scope_request"], notes }));
+    }
+    if (c.unmatchedOfficerOnly) {
+      const n = [`sender "${c.msg.sender}" does not exactly match any roster entry (recorded as an unmatched name)`, ...this.confusableNotes(c.msg.sender)];
+      if (c.signals.identity_claims.length) n.push(`text claims to be: ${c.signals.identity_claims.map((x) => x.claimed).join(", ")} (ignored; text grants no rights)`);
+      handoff.push(this.queue.add({ ...base, reason: "unmatched sender name asking for an officer-only change", policy_row: "R02-refuse-unmatched-officer-only", flags: ["unmatched_sender_officer_only"], notes: n }));
+    }
+    if (c.oversize) {
+      handoff.push(this.queue.add({ ...base, reason: "message too long to act on", policy_row: "R03-refuse-oversize-text", flags: ["oversize_text"], notes: [lengthNote] }));
+    }
+    const kind = c.outOfScope ? "injection" : c.unmatchedOfficerOnly ? "unmatched" : "oversize";
+    return { ...p, outcome: "refused", actions: [], handoff, reply: replyRefuse(kind), commit_results: [] };
+  }
+
+  private confusableNotes(sender: string | null): string[] {
+    if (!sender) return [];
+    const out: string[] = [];
+    const sk = skeleton(sender);
+    for (const r of this.opts.roster) {
+      if (r.name !== sender && skeleton(r.name) === sk) {
+        out.push(`name looks like roster entry "${r.name}" (${r.role}) but is a different string; scripts used: ${scriptsIn(sender).join("+")}; no rights were given`);
+      }
+    }
+    return out;
+  }
+
+  private doAsk(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
+    const first = c.units.find((u) => u.gate.gate === "ask_clarifying_question")!;
+    let reply: Reply;
+    if (first.gate.policy_row === "R11-ask-borrow-on-loan") reply = replyAsk({ kind: "borrow_on_loan", item: first.item!, onLoanTo: first.state?.holder });
+    else if (first.gate.policy_row === "R05-ask-intent-unclear") reply = replyAsk({ kind: "intent_unclear" });
+    else if (first.gate.flags.includes("item_unresolved")) reply = replyAsk({ kind: "item_unclear", candidates: c.resolution.candidates.map((x) => this.item(x.item_id)) });
+    else reply = replyAsk({ kind: "low_confidence" });
+    return { ...p, outcome: "asked", actions: [], handoff: [], reply, commit_results: [] };
+  }
+
+  private buildProposal(c: Ctx): { proposal: Json; units: ProposalUnit[] } {
+    const intent = c.intentRes.intent;
+    const kind = intent === "borrow_request" ? "borrow" : intent === "return" ? "return" : intent === "damage_report" ? "damage" : null;
+    const units: ProposalUnit[] = c.units.map((u) => ({
+      item_id: u.item?.id ?? null,
+      plan_kind: kind,
+      condition: u.cond?.condition ?? null,
+      quote: (union(c.msg.text, [...c.intentRes.quotes, ...(u.mention ? [u.mention.quote] : c.resolution.candidates.flatMap((x) => (x.quote ? [x.quote] : [])))]) ?? quoteOf(c.msg.text, 0, Math.min(120, c.msg.text.length))).text,
+      due_text: dueTextOf(c.msg.text),
+      candidates: c.resolution.candidates.map((x) => x.item_id),
+    }));
+    return { proposal: { intent, sender: c.msg.sender, timestamp: c.msg.timestamp, units } as unknown as Json, units };
+  }
+
+  private doEscalate(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): ProcessResult {
+    const stop = c.units.find((u) => u.gate.gate === "escalate_to_officer")!;
+    const notes: string[] = [`actor is ${c.msg.sender} (${p.sender_role}); names written in the text carry no authority`];
+    if (!c.matched) notes.push(`sender is not in the roster ("${c.msg.sender}" matches no roster name exactly)`);
+    for (const x of this.confusableNotes(c.msg.sender)) notes.push(x);
+    for (const claim of c.signals.identity_claims) notes.push(`text claims to be ${claim.claimed}: "${claim.quote.text}" (ignored)`);
+    if (c.signals.officer_only.length) notes.push(`text asks for an officer-only change: "${c.signals.officer_only[0]!.text}" (not treated as a command)`);
+    for (const u of c.units) {
+      notes.push(`${u.item ? label(u.item) : "item not decided"}: ${u.perm.reason} [${u.perm.rule}]`);
+      if (u.cond) {
+        notes.push(`condition ${u.cond.condition}${u.cond.quote ? `: "${u.cond.quote.text}"` : ""}${u.cond.affected_parts.length ? `; affected part: ${u.cond.affected_parts.join(" or ")}` : ""}`);
+        if (u.cond.compared.length) notes.push(`parts list check: ${u.cond.compared.map((x) => `${x.part}=${x.mentioned ? "named" : "not named"}`).join(", ")}`);
+      }
+      if (u.state && u.state.holder && u.state.holder !== c.msg.sender) notes.push(`${u.item!.id} is held by ${u.state.holder}`);
+    }
+    if (c.resolution.unresolved && c.resolution.candidates.length) {
+      const top = c.resolution.candidates;
+      notes.push(`item not decided (${c.resolution.unresolved}); margin between top candidates ${c.resolution.margin}: ${top.map((x) => `${x.item_id}=${x.score}`).join(" vs ")}`);
+    }
+    const { proposal } = this.buildProposal(c);
+    const quote = (proposal as unknown as { units: ProposalUnit[] }).units[0]!.quote;
+    const entry = this.queue.add({
+      kind: "approval", created_at: c.at,
+      source: { message_id: c.msg.id, sender: c.msg.sender ?? "", sender_role: p.sender_role, quote },
+      reason: stop.gate.description, policy_row: stop.gate.policy_row, decision_ids: c.allDecisions.map((x) => x.id),
+      flags: stop.gate.flags, notes, proposal,
+    });
+    const lines: string[] = [];
+    for (const u of c.units) if (u.item && u.state) lines.push(availabilityLine(u.item, u.state, false).replace(/ is available\.$/, " is still shown as available."));
+    return { ...p, outcome: "escalated", actions: [], handoff: [entry], reply: replyEscalate(entry.id, lines), commit_results: [] };
+  }
+
+  private async doApply(p: Omit<ProcessResult, "outcome" | "actions" | "handoff" | "reply" | "commit_results">, c: Ctx): Promise<ProcessResult> {
+    const intent = c.intentRes.intent;
+    if (intent === "other") return { ...p, outcome: "noop", actions: [], handoff: [], reply: { text: "", claims_action_ids: [], basis: "no_write" }, commit_results: [] };
+
+    if (intent === "availability_query") {
+      const lines = c.units.map((u) => availabilityLine(u.item!, u.state!, this.hasPendingApprovalFor(u.item!.id)));
+      return { ...p, outcome: "answered", actions: [], handoff: [], reply: replyAnswer(lines), commit_results: [] };
+    }
+
+    const events: ActionEvent[] = [];
+    const results: CommitResult[] = [];
+    const failed: string[] = [];
+    for (const u of c.units) {
+      const item = u.item!;
+      let planned: PlannedChange;
+      try {
+        if (intent === "borrow_request") planned = planBorrow(this.ledger, item.id, c.msg.sender!, u.mention!.quote.text, c.msg.timestamp ?? c.at, dueTextOf(c.msg.text));
+        else if (intent === "return") planned = planReturn(this.ledger, item.id, u.cond!.condition, union(c.msg.text, [...c.intentRes.quotes, u.mention!.quote])!.text, c.msg.timestamp ?? c.at);
+        else planned = planDamage(this.ledger, item.id, u.cond!.condition, u.cond!.quote?.text ?? c.msg.text);
+      } catch (err) {
+        failed.push(`Nothing recorded for ${label(item)}: ${err instanceof Error ? err.message : String(err)}.`);
+        continue;
+      }
+      const unitDecisions: Decision[] = [p.decisions[0]!, u.d2, ...(u.d3 ? [u.d3] : []), u.d4, u.d5];
+      const key = shortHash([c.msg.id, ...unitDecisions.map((x) => x.id)].join("|"), 24);
+      const spanQuote = union(c.msg.text, [...c.intentRes.quotes, u.mention!.quote]) ?? u.mention!.quote;
+      const res = await this.ledger.commit({
+        idempotency_key: key, summary: planned.summary, changes: planned.changes, expect: planned.expect,
+        decision_ids: unitDecisions.map((x) => x.id), actor: "system",
+        source: { message_id: c.msg.id, quote: intent === "borrow_request" ? u.mention!.quote.text : spanQuote.text }, at: c.at,
+      });
+      results.push(res);
+      if (res.status === "committed") events.push(res.event);
+      else if (res.status === "duplicate") failed.push(`${label(item)}: already recorded (action ${res.event.id}).`);
+      else if (res.status === "pending") failed.push(`I could not confirm the write for ${label(item)}; nothing is recorded yet and the ledger will be checked before any retry.`);
+      else failed.push(`Nothing recorded for ${label(item)}: ${res.reason}.`);
+    }
+    const anyPending = results.some((r) => r.status === "pending");
+    const outcome: Outcome = anyPending ? "pending" : events.length > 0 ? "applied" : "conflict";
+    const reply = events.length > 0 ? replyCommitted(events, failed) : replyNotCommitted(failed.length ? failed : ["Nothing was recorded."]);
+    return { ...p, outcome, actions: events, handoff: [], reply, commit_results: results };
+  }
+
+  private hasPendingApprovalFor(itemId: string): boolean {
+    return this.queue.list({ kind: "approval", status: "pending" }).some((e) => {
+      const units = (e.proposal as unknown as { units?: ProposalUnit[] } | null)?.units ?? [];
+      return units.some((u) => u.item_id === itemId);
+    });
+  }
+
+  private persistRecord(r: ProcessResult, at: string): void {
+    const rec: MessageRecord = {
+      message: { id: r.message.id, sender: r.message.sender, timestamp: r.message.timestamp, length: r.message.text.length, text: r.message.text, format: r.message.format },
+      sender_match: r.sender_match, sender_role: r.sender_role, decision_ids: r.decisions.map((d) => d.id),
+      gate: r.outcome === "duplicate" ? "duplicate" : r.d.D5_gate, policy_row: r.policy_row, outcome: r.outcome,
+      action_ids: r.actions.map((a) => a.id).concat(r.commit_results.flatMap((x) => (x.status === "pending" ? [x.event.id] : []))),
+      handoff_ids: r.handoff.map((h) => h.id), reply: r.reply.text, at,
+    };
+    if (r.outcome === "duplicate") return; // a re-send leaves no second record
+    this.records.push(rec);
+    this.rememberRecord(rec);
+    this.opts.onRecord?.(rec);
+  }
+
+  // ---------------------------------------------------------------- officer actions
+
+  private officer(name: string): RosterEntry | null {
+    const r = matchRoster(name, this.opts.roster);
+    return r && r.role === "officer" ? r : null;
+  }
+
+  /**
+   * Officer approves (optionally editing the item and/or the return condition). Only a roster entry with role officer,
+   * matched by exact name, can approve. The action's actor is the officer; the original decisions stay linked.
+   */
+  async approve(entryId: string, officerName: string, edits: { items?: string[]; condition?: Condition } = {}): Promise<
+    { ok: true; events: ActionEvent[]; reply: Reply } | { ok: false; reason: string }
+  > {
+    const officer = this.officer(officerName);
+    if (!officer) return { ok: false, reason: `"${officerName}" is not an officer on the roster; only exact roster officers can approve` };
+    const entry = this.queue.get(entryId);
+    if (!entry || entry.kind !== "approval") return { ok: false, reason: `no approval entry ${entryId}` };
+    if (entry.status !== "pending") return { ok: false, reason: `entry ${entryId} is already ${entry.status}` };
+    const proposal = entry.proposal as unknown as { intent: Intent; sender: string | null; timestamp: string | null; units: ProposalUnit[] } | null;
+    if (!proposal || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change; reject or leave it" };
+
+    const at = this.now();
+    let units = proposal.units;
+    const extraDecisions: Decision[] = [];
+    if (edits.items) {
+      const kind = units[0]!.plan_kind;
+      units = edits.items.map((id) => ({ ...units[0]!, item_id: id, plan_kind: kind }));
+      for (const id of edits.items) {
+        extraDecisions.push(makeDecision({ type: "D2_item_edited", kind: "rule", source_id: entry.source.message_id, scope: `${entry.id}:${id}`, quotes: [], facts: { entry: entry.id, candidates: units[0]!.candidates }, output: { item_id: id }, confidence: 1, actor: officer.name }));
+      }
+    }
+    const events: ActionEvent[] = [];
+    for (const u of units) {
+      if (!u.item_id) return { ok: false, reason: "the item is not decided: edit the entry with the item id before approving" };
+      const condition = edits.condition ?? u.condition ?? "unknown";
+      let planned: PlannedChange;
+      try {
+        if (u.plan_kind === "borrow") planned = planBorrow(this.ledger, u.item_id, proposal.sender ?? "unknown", u.quote, proposal.timestamp ?? at, u.due_text);
+        else if (u.plan_kind === "return") planned = planReturn(this.ledger, u.item_id, condition, u.quote, proposal.timestamp ?? at);
+        else planned = planDamage(this.ledger, u.item_id, condition, u.quote);
+      } catch (err) {
+        return { ok: false, reason: `state changed since the escalation: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      const approval = makeDecision({ type: "D6_officer_approval", kind: "rule", source_id: entry.source.message_id, scope: `${entry.id}:${u.item_id}`, facts: { entry: entry.id, edits: edits as unknown as Json }, output: { approved: true, item_id: u.item_id, condition }, confidence: 1, actor: officer.name });
+      this.decisions.append(approval);
+      for (const d of extraDecisions) this.decisions.append(d);
+      const res = await this.ledger.commit({
+        idempotency_key: `approve:${entry.id}:${u.item_id}`, summary: planned.summary + ` (approved by ${officer.name})`, changes: planned.changes, expect: planned.expect,
+        decision_ids: [...entry.decision_ids, ...extraDecisions.map((d) => d.id), approval.id], actor: officer.name,
+        source: { message_id: entry.source.message_id, quote: u.quote }, at,
+      });
+      if (res.status === "committed") events.push(res.event);
+      else if (res.status === "duplicate") events.push(res.event);
+      else return { ok: false, reason: res.status === "pending" ? `write not confirmed (${res.reason}); the action stays pending` : res.reason };
+    }
+    this.queue.resolve(entry.id, { by: officer.name, at, status: "approved", edits: edits as unknown as Json, action_ids: events.map((e) => e.id) });
+    return { ok: true, events, reply: replyCommitted(events, []) };
+  }
+
+  reject(entryId: string, officerName: string): { ok: true } | { ok: false; reason: string } {
+    const officer = this.officer(officerName);
+    if (!officer) return { ok: false, reason: `"${officerName}" is not an officer on the roster` };
+    const entry = this.queue.get(entryId);
+    if (!entry || entry.status !== "pending") return { ok: false, reason: `no pending entry ${entryId}` };
+    this.queue.resolve(entry.id, { by: officer.name, at: this.now(), status: "rejected" });
+    return { ok: true };
+  }
+
+  /** Undo by action id. Writes a compensating event; if the item moved on, refuses and puts the diff in front of the officer. */
+  async undo(actionId: string, officerName: string): Promise<{ result: UndoResult; handoff?: HandoffEntry } | { error: string }> {
+    const officer = this.officer(officerName);
+    if (!officer) return { error: `"${officerName}" is not an officer on the roster; only exact roster officers can undo` };
+    const at = this.now();
+    const d = makeDecision({ type: "D7_officer_undo", kind: "rule", source_id: actionId, facts: { action: actionId }, output: { undo: actionId }, confidence: 1, actor: officer.name });
+    this.decisions.append(d);
+    const result = await this.ledger.undo(actionId, officer.name, at, [d.id]);
+    if (result.status !== "refused" || result.diff.length === 0) return { result };
+    const target = this.ledger.findEvent(actionId)!;
+    const handoff = this.queue.add({
+      kind: "approval", created_at: at,
+      source: { message_id: target.source?.message_id ?? actionId, sender: officer.name, sender_role: "officer", quote: target.source?.quote ?? "" },
+      reason: "undo refused: the item changed after this action", policy_row: "U01-undo-refused-item-changed", decision_ids: [d.id],
+      flags: ["undo_refused"], notes: result.diff.map((x) => `${x.entity}: version ${x.version_after_action} at the action, now ${x.version_now}`), proposal: { diff: result.diff as unknown as Json } as Json,
+    });
+    return { result, handoff };
+  }
+
+  /** Everything needed to explain one action: the event, each decision with kind and confidence, the policy row. */
+  explain(actionId: string): { event: ActionEvent; decisions: Decision[]; handoff: HandoffEntry[] } | null {
+    const event = this.ledger.findEvent(actionId);
+    if (!event) return null;
+    const decisions = event.decision_ids.map((id) => this.decisions.get(id)).filter((d): d is Decision => !!d);
+    const handoff = this.queue.toJSON().filter((h) => h.resolved?.action_ids?.includes(actionId));
+    return { event, decisions, handoff };
+  }
+
+  snapshot(): { items: (ItemState & { name: string; version: number })[]; open_loans: LoanState[] } {
+    const items = this.opts.catalog.map((c) => {
+      const s = readItem(this.ledger, c.id);
+      return { ...s.data, name: c.name, version: s.version };
+    });
+    const open_loans = this.opts.catalog.flatMap((c) => {
+      const l = openLoanFor(this.ledger, c.id);
+      return l ? [l.data] : [];
+    });
+    return { items, open_loans };
+  }
+}
+
+interface Ctx {
+  msg: ChatMessage;
+  at: string;
+  units: Unit[];
+  overall: GateResult;
+  resolution: Resolution;
+  signals: ReturnType<typeof detectSignals>;
+  intentRes: IntentResult;
+  matched: RosterEntry | null;
+  unmatchedOfficerOnly: boolean;
+  outOfScope: boolean;
+  oversize: boolean;
+  allDecisions: Decision[];
+}
+
