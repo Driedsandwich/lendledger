@@ -43,6 +43,7 @@ export interface EngineOptions {
   now?: () => string;
   maxTextLength?: number;
   timeoutMs?: number;
+  dryRun?: boolean; // replies say "Would record" and the CLI writes nothing
   previousDecisionsJsonl?: string;
   previousRecords?: MessageRecord[];
   previousHandoff?: HandoffEntry[];
@@ -466,7 +467,7 @@ export class Engine {
     }
     const anyPending = results.some((r) => r.status === "pending");
     const outcome: Outcome = anyPending ? "pending" : events.length > 0 ? "applied" : "conflict";
-    const reply = events.length > 0 ? replyCommitted(events, failed) : replyNotCommitted(failed.length ? failed : ["Nothing was recorded."]);
+    const reply = events.length > 0 ? replyCommitted(events, failed, this.opts.dryRun) : replyNotCommitted(failed.length ? failed : ["Nothing was recorded."]);
     return { ...p, outcome, actions: events, handoff: [], reply, commit_results: results };
   }
 

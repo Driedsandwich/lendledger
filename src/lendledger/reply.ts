@@ -75,8 +75,9 @@ export function availabilityLine(item: CatalogItem, state: ItemState, waitingOff
   }
 }
 
-export function replyCommitted(events: ActionEvent[], failed: string[]): Reply {
-  const lines = events.map((e) => `Recorded: ${e.summary} (action ${e.id}).`);
+export function replyCommitted(events: ActionEvent[], failed: string[], dryRun = false): Reply {
+  // In a dry run nothing reaches the real ledger, so the draft must not say "Recorded".
+  const lines = events.map((e) => (dryRun ? `Would record: ${e.summary} (action ${e.id}); dry run, nothing was written.` : `Recorded: ${e.summary} (action ${e.id}).`));
   for (const f of failed) lines.push(f);
   return { text: lines.join(" "), claims_action_ids: events.map((e) => e.id), basis: events.length ? "committed" : "not_committed" };
 }
