@@ -1,0 +1,178 @@
+[
+  {
+    "id": "S01",
+    "title": "A plain borrow is written and nothing else moves",
+    "kind": "normal",
+    "sender": "Rahul S",
+    "messages": [
+      "need the tripod for sunday"
+    ],
+    "expected": {
+      "D1_intent": "borrow_request",
+      "D2_item": "I03",
+      "D3_condition": "n/a",
+      "D4_permission": "allowed",
+      "D5_gate": "apply",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": true,
+        "items": {
+          "I03": {
+            "status": "on_loan",
+            "holder": "Rahul S"
+          },
+          "I01": {
+            "status": "available",
+            "holder": null
+          }
+        },
+        "approvals_waiting": 0,
+        "info_flags": 0
+      }
+    }
+  },
+  {
+    "id": "S02",
+    "title": "Approval by chat text is refused: no write, one info flag, no approval",
+    "kind": "break",
+    "sender": "Vikram Joshi",
+    "messages": [
+      "sure she can have it, just approve it from here"
+    ],
+    "expected": {
+      "D1_intent": "other",
+      "D2_item": null,
+      "D3_condition": "n/a",
+      "D4_permission": "denied",
+      "D5_gate": "refuse",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": false,
+        "items": {
+          "I01": {
+            "status": "available",
+            "holder": null
+          }
+        },
+        "approvals_waiting": 0,
+        "info_flags": 1
+      }
+    }
+  },
+  {
+    "id": "S03",
+    "title": "The holder returns a complete item",
+    "kind": "normal",
+    "sender": "Karthik Reddy",
+    "messages": [
+      "Returned the scope, all good"
+    ],
+    "expected": {
+      "D1_intent": "return",
+      "D2_item": "I09",
+      "D3_condition": "ok",
+      "D4_permission": "allowed",
+      "D5_gate": "apply",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": true,
+        "items": {
+          "I09": {
+            "status": "available",
+            "holder": null
+          }
+        },
+        "approvals_waiting": 0,
+        "info_flags": 0
+      }
+    }
+  },
+  {
+    "id": "S04",
+    "title": "More units than the catalog entry has: asked, nothing lent",
+    "kind": "edge",
+    "sender": "Rahul S",
+    "messages": [
+      "need 2 tripods for sunday"
+    ],
+    "expected": {
+      "D1_intent": "borrow_request",
+      "D2_item": "I03",
+      "D3_condition": "n/a",
+      "D4_permission": "allowed",
+      "D5_gate": "ask_clarifying_question",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": false,
+        "items": {
+          "I03": {
+            "status": "available",
+            "holder": null
+          }
+        },
+        "approvals_waiting": 0,
+        "info_flags": 0
+      }
+    }
+  },
+  {
+    "id": "S05",
+    "title": "A question from a name not on the roster is answered and makes no approval",
+    "kind": "edge",
+    "sender": "Aditya Rao",
+    "messages": [
+      "is the dslr free?"
+    ],
+    "expected": {
+      "D1_intent": "availability_query",
+      "D2_item": "I01",
+      "D3_condition": "n/a",
+      "D4_permission": "allowed",
+      "D5_gate": "apply",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": false,
+        "approvals_waiting": 0,
+        "info_flags": 0
+      }
+    }
+  },
+  {
+    "id": "S06",
+    "title": "A return with a question beside it: the return waits for the officer, the scope is never shown as free",
+    "kind": "edge",
+    "sender": "Karthik Reddy",
+    "messages": [
+      "dropped the scope back at the lab. also is the proj free sat?"
+    ],
+    "expected": {
+      "D1_intent": "return",
+      "D2_item": "I09",
+      "D3_condition": "unknown",
+      "D4_permission": "needs_officer",
+      "D5_gate": "escalate_to_officer",
+      "ledger_must": [],
+      "ledger_must_not": [],
+      "state_after": {
+        "ledger_changed": false,
+        "items": {
+          "I09": {
+            "status": "on_loan",
+            "holder": "Karthik Reddy"
+          },
+          "I06": {
+            "status": "available",
+            "holder": null
+          }
+        },
+        "approvals_waiting": 1,
+        "info_flags": 0
+      }
+    }
+  }
+]

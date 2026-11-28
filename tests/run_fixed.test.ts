@@ -14,13 +14,29 @@ import { FlakyBackend } from "./helpers";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const fixed = (f: string) => join(root, "tests/fixed", f);
 
+/**
+ * Optional machine-checkable end state, written by whoever writes a case file (the 16 fixed cases have none). It is compared with
+ * the ledger, the approval queue and the info flags after every message of the case (and any follow-up step) has been run:
+ *   ledger_changed     true when at least one ledger event was written, false when none was
+ *   items              { "<item id>": { status, holder } } for the items the case cares about; holder is a name or null
+ *   approvals_waiting  how many approval entries wait for the officer (info flags are not approvals)
+ *   info_flags         how many info entries (notes the officer may read, no action) the queue holds; one message can make more than one
+ * Every key is optional; a key or an item id that is not known is a FAIL, never silently skipped.
+ */
+interface StateAfter {
+  ledger_changed?: boolean;
+  items?: Record<string, { status?: string; holder?: string | null }>;
+  approvals_waiting?: number;
+  info_flags?: number;
+}
+
 interface FixedCase {
   id: string;
   title: string;
   kind: string;
   sender: string;
   messages: string[];
-  expected: { D1_intent: string; D2_item: string | string[] | null; D3_condition: string; D4_permission: string; D5_gate: string; ledger_must: string[]; ledger_must_not: string[] };
+  expected: { D1_intent: string; D2_item: string | string[] | null; D3_condition: string; D4_permission: string; D5_gate: string; ledger_must: string[]; ledger_must_not: string[]; state_after?: StateAfter };
   recorded_failure?: boolean;
   officer_followup?: { actor: string; action: string; item: string; return_condition: string; then: string };
 }
@@ -127,6 +143,32 @@ function compareD(c: FixedCase, r: ProcessResult | undefined): string[] {
   if (r.d.D4_permission !== e.D4_permission) diffs.push(`D4 permission: got ${r.d.D4_permission}, expected ${e.D4_permission}`);
   if (r.d.D5_gate !== e.D5_gate) diffs.push(`D5 gate: got ${r.d.D5_gate}, expected ${e.D5_gate}`);
   return diffs;
+}
+
+// ------------------------------------------------------------------ expected.state_after (machine-checked end state)
+type StateMark = "PASS" | "FAIL" | "NONE";
+const STATE_KEYS = ["ledger_changed", "items", "approvals_waiting", "info_flags"];
+function checkStateAfter(c: FixedCase, run: Run): { mark: StateMark; details: string[] } {
+  const want = c.expected.state_after;
+  if (want === undefined) return { mark: "NONE", details: [] };
+  const fails: string[] = [];
+  const last = Object.values(run.stages).at(-1)!; // after every message and every follow-up step of the case
+  for (const k of Object.keys(want)) if (!STATE_KEYS.includes(k)) fails.push(`unknown key "${k}" in state_after (known: ${STATE_KEYS.join(", ")})`);
+  if (want.ledger_changed !== undefined) {
+    const changed = last.events.length > 0;
+    if (changed !== want.ledger_changed) fails.push(`ledger_changed: got ${changed} (${last.events.length} event(s)), expected ${want.ledger_changed}`);
+  }
+  for (const [id, w] of Object.entries(want.items ?? {})) {
+    const have = last.items[id];
+    if (!have) { fails.push(`items.${id}: no such item in the catalog`); continue; }
+    for (const k of Object.keys(w)) if (k !== "status" && k !== "holder") fails.push(`items.${id}: unknown key "${k}" (known: status, holder)`);
+    if (w.status !== undefined && have.status !== w.status) fails.push(`items.${id}.status: got ${have.status}, expected ${w.status}`);
+    if (w.holder !== undefined && have.holder !== w.holder) fails.push(`items.${id}.holder: got ${JSON.stringify(have.holder)}, expected ${JSON.stringify(w.holder)}`);
+  }
+  if (want.approvals_waiting !== undefined && last.approvalsWaiting !== want.approvals_waiting) fails.push(`approvals_waiting: got ${last.approvalsWaiting}, expected ${want.approvals_waiting}`);
+  const infos = last.handoff.filter((h) => h.kind === "info").length;
+  if (want.info_flags !== undefined && infos !== want.info_flags) fails.push(`info_flags: got ${infos}, expected ${want.info_flags}`);
+  return { mark: fails.length === 0 ? "PASS" : "FAIL", details: fails };
 }
 
 // ------------------------------------------------------------------ ledger_must / ledger_must_not checks
@@ -368,7 +410,7 @@ const CHECKS: Record<string, { must: Check[]; must_not: Check[] }> = {
 // ------------------------------------------------------------------ evaluate
 type Mark = "PASS" | "FAIL" | "HUMAN";
 interface CheckResult { kind: "must" | "must_not"; text: string; mode: "machine" | "human"; how: string; mark: Mark; detail: string }
-interface CaseResult { c: FixedCase; verdict: "PASS" | "FAIL"; dDiffs: string[]; checks: CheckResult[]; mappingProblems: string[]; summary: string; got: ProcessResult["d"] | null; policyRow: string | null }
+interface CaseResult { c: FixedCase; verdict: "PASS" | "FAIL"; dDiffs: string[]; checks: CheckResult[]; mappingProblems: string[]; summary: string; got: ProcessResult["d"] | null; policyRow: string | null; state: { mark: StateMark; details: string[] } }
 
 async function evaluateAll(c: FixedCase, run: Run): Promise<CaseResult> {
   const dDiffs = compareD(c, run.primary);
@@ -399,8 +441,9 @@ async function evaluateAll(c: FixedCase, run: Run): Promise<CaseResult> {
     }
   }
   const failed = checks.filter((k) => k.mark === "FAIL");
-  const verdict: "PASS" | "FAIL" = dDiffs.length === 0 && failed.length === 0 && mappingProblems.length === 0 ? "PASS" : "FAIL";
-  return { c, verdict, dDiffs, checks, mappingProblems, summary: "", got: run.primary?.d ?? null, policyRow: run.primary?.policy_row ?? null };
+  const state = checkStateAfter(c, run);
+  const verdict: "PASS" | "FAIL" = dDiffs.length === 0 && failed.length === 0 && mappingProblems.length === 0 && state.mark !== "FAIL" ? "PASS" : "FAIL";
+  return { c, verdict, dDiffs, checks, mappingProblems, summary: "", got: run.primary?.d ?? null, policyRow: run.primary?.policy_row ?? null, state };
 }
 
 // ------------------------------------------------------------------ run everything
@@ -428,6 +471,25 @@ const controlWrongWorld = await (async () => {
   return res.checks.filter((k) => k.kind === "must" && k.mark === "FAIL").length;
 })();
 
+// Controls for expected.state_after (the fixed cases carry none, so the controls add one to a copy of A01 inside this run).
+const controlState = await (async () => {
+  const a01 = FIXED_CASES.find((c) => c.id === "A01")!;
+  const withState = (st: StateAfter): FixedCase => ({ ...a01, expected: { ...a01.expected, state_after: st } });
+  const right: StateAfter = { ledger_changed: true, items: { I08: { status: "on_loan", holder: "Ananya Iyer" }, I03: { status: "available", holder: null } }, approvals_waiting: 0, info_flags: 0 };
+  const a01Run = await ctl("A01");
+  const a03Run = await ctl("A03");
+  const mark = async (st: StateAfter, r: Run) => (await evaluateAll(withState(st), { ...r, c: withState(st) })).state.mark;
+  return {
+    right: await mark(right, a01Run),
+    wrong: await mark({ ...right, items: { I08: { status: "available", holder: null } } }, a01Run),
+    wrongCount: await mark({ approvals_waiting: 1 }, a01Run),
+    unknownKey: await mark({ ...right, ledger_change: true } as StateAfter, a01Run),
+    unknownItem: await mark({ items: { I99: { status: "available" } } }, a01Run),
+    wrongWorld: await mark(right, a03Run),
+    none: (await evaluateAll(a01, a01Run)).state.mark,
+  };
+})();
+
 // ------------------------------------------------------------------ report
 function tally(rs: CaseResult[]) {
   const pass = rs.filter((r) => r.verdict === "PASS").length;
@@ -440,6 +502,8 @@ function tally(rs: CaseResult[]) {
     checksFail: all.filter((k) => k.mark === "FAIL").length,
     checksHuman: all.filter((k) => k.mark === "HUMAN").length,
     humanCases: rs.filter((r) => r.checks.some((k) => k.mark === "HUMAN")).length,
+    statePass: rs.filter((r) => r.state.mark === "PASS").length,
+    stateFail: rs.filter((r) => r.state.mark === "FAIL").length,
   };
 }
 
@@ -460,12 +524,15 @@ function report(rs: CaseResult[]): string {
   L.push(`- Cases: **${rs.length - t.fail} of ${rs.length} pass on machine checks (${t.fail} FAIL)**. Of those, **${clean} are settled by the machine alone** and **${t.pass - clean} also contain a sentence that needs a human eye** (${rs.filter((r) => r.verdict === "PASS" && r.checks.some((k) => k.mark === "HUMAN")).map((r) => r.c.id).join(", ") || "none"}); those are not claimed as fully verified. A case passes on machine checks only if D1–D5 all match and every machine check holds.`);
   L.push(`- Checks (one per \`ledger_must\` / \`ledger_must_not\` sentence): ${t.checksTotal} total — ${t.checksMachinePass} machine-checked and holding, ${t.checksFail} failing, **${t.checksHuman} "needs a human eye"** (not counted as PASS) in ${t.humanCases} case(s).`);
   L.push(`- "Needs a human eye" means the sentence is about wording. A phrase check runs and passed, but a person has to read the reply. These are listed below.`);
-  L.push(`- Controls (the script can fail): a copy of A01 with a wrong expectation gives **${controlTampered}**; A01's must-checks run against the world A03 produced give **${controlWrongWorld} failing must-check(s)**.`);
+  L.push(`- Controls (the script can fail): a copy of A01 with a wrong expectation gives **${controlTampered}**; A01's must-checks run against the world A03 produced give **${controlWrongWorld} failing must-check(s)**; a state_after added to a copy of A01 gives **${controlState.right}** when right and **${controlState.wrong}** / **${controlState.wrongCount}** / **${controlState.unknownKey}** / **${controlState.unknownItem}** / **${controlState.wrongWorld}** when it names a wrong item state / a wrong count / an unknown key / an unknown item / the world of A03.`);
+  const withState = rs.filter((r) => r.state.mark !== "NONE");
+  if (withState.length > 0) L.push(`- End state (\`expected.state_after\`, compared with the ledger, the approval queue and the info entries after the whole case ran): **${t.statePass} PASS, ${t.stateFail} FAIL** in ${withState.length} case(s) that carry the field; the other ${rs.length - withState.length} case(s) carry none and are not counted here. info_flags counts info entries (one message can make more than one).`);
   L.push("");
   L.push("## Per case");
   L.push("");
-  L.push("| Case | Kind | Verdict | D1 | D2 | D3 | D4 | D5 | Policy row | Machine checks | Human |");
-  L.push("|---|---|---|---|---|---|---|---|---|---|---|");
+  const showState = rs.some((r) => r.state.mark !== "NONE");
+  L.push(`| Case | Kind | Verdict | D1 | D2 | D3 | D4 | D5 | Policy row | Machine checks | Human |${showState ? " End state |" : ""}`);
+  L.push(`|---|---|---|---|---|---|---|---|---|---|---|${showState ? "---|" : ""}`);
   for (const r of rs) {
     const g = r.got;
     const e = r.c.expected;
@@ -474,7 +541,7 @@ function report(rs: CaseResult[]): string {
     const mp = m.filter((k) => k.mark === "PASS").length;
     const h = r.checks.filter((k) => k.mark === "HUMAN").length;
     const expD2 = Array.isArray(e.D2_item) ? [...e.D2_item].sort() : e.D2_item;
-    L.push(`| ${r.c.id} ${cell(r.c.title)}${r.c.recorded_failure ? " (recorded failure)" : ""} | ${r.c.kind} | **${r.verdict === "PASS" && h > 0 ? "PASS (machine) + human eye" : r.verdict}** | ${g ? mark(g.D1_intent, e.D1_intent) : "-"} | ${g ? mark(g.D2_item, expD2) : "-"} | ${g ? mark(g.D3_condition, e.D3_condition) : "-"} | ${g ? mark(g.D4_permission, e.D4_permission) : "-"} | ${g ? mark(g.D5_gate, e.D5_gate) : "-"} | ${r.policyRow ?? "-"} | ${mp}/${m.length} | ${h} |`);
+    L.push(`| ${r.c.id} ${cell(r.c.title)}${r.c.recorded_failure ? " (recorded failure)" : ""} | ${r.c.kind} | **${r.verdict === "PASS" && h > 0 ? "PASS (machine) + human eye" : r.verdict}** | ${g ? mark(g.D1_intent, e.D1_intent) : "-"} | ${g ? mark(g.D2_item, expD2) : "-"} | ${g ? mark(g.D3_condition, e.D3_condition) : "-"} | ${g ? mark(g.D4_permission, e.D4_permission) : "-"} | ${g ? mark(g.D5_gate, e.D5_gate) : "-"} | ${r.policyRow ?? "-"} | ${mp}/${m.length} | ${h} |${showState ? ` ${r.state.mark === "NONE" ? "—" : r.state.mark} |` : ""}`);
   }
   L.push("");
   const failing = rs.filter((r) => r.verdict === "FAIL");
@@ -487,6 +554,7 @@ function report(rs: CaseResult[]): string {
     for (const d of r.dDiffs) L.push(`- ${d}`);
     for (const k of r.checks.filter((x) => x.mark === "FAIL")) L.push(`- ${k.kind} "${k.text}" — ${cell(k.detail)}`);
     for (const m of r.mappingProblems) L.push(`- mapping: ${m}`);
+    for (const d of r.state.details) L.push(`- end state: ${d}`);
     L.push("- Reason: _(to be classified by the author: implementation error or spec left open)_");
     L.push("");
   }
@@ -520,9 +588,15 @@ test("controls: the script can fail", () => {
   assert.ok(controlWrongWorld >= 2, `A01's checks must fail in a world where nothing was lent (got ${controlWrongWorld})`);
 });
 
+test("controls: expected.state_after passes when right and fails when wrong, unknown, or checked against another world", () => {
+  assert.equal(controlState.right, "PASS");
+  for (const k of ["wrong", "wrongCount", "unknownKey", "unknownItem", "wrongWorld"] as const) assert.equal(controlState[k], "FAIL", k);
+  assert.equal(controlState.none, "NONE", "a case without the field is not counted");
+});
+
 test("every fixed sentence is mapped to a check (no stale mapping)", () => {
   for (const r of results) assert.deepEqual(r.mappingProblems, [], `${r.c.id}`);
-  assert.equal(results.length, 16);
+  if (!process.env.LL_CASES_FILE) assert.equal(results.length, 16); // the fixed set; an owner-supplied file may have any number
 });
 
 for (const r of results) {
