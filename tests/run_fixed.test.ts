@@ -25,7 +25,9 @@ interface FixedCase {
   officer_followup?: { actor: string; action: string; item: string; return_condition: string; then: string };
 }
 
-const CASES = JSON.parse(readFileSync(fixed("cases.json"), "utf8")) as FixedCase[];
+// LL_CASES_FILE lets the owner run a held-out set (kept outside this repo, never shown to the builder) with the same checks.
+const CASES_FILE = process.env.LL_CASES_FILE ?? fixed("cases.json");
+const CASES = JSON.parse(readFileSync(CASES_FILE, "utf8")) as FixedCase[];
 const CATALOG = JSON.parse(readFileSync(fixed("catalog.json"), "utf8")) as CatalogItem[];
 const ROSTER = JSON.parse(readFileSync(fixed("roster.json"), "utf8")) as RosterEntry[];
 const CLOCK = () => "2026-11-28T12:00:00.000Z";
@@ -508,7 +510,7 @@ function report(rs: CaseResult[]): string {
   return L.join("\n") + "\n";
 }
 
-writeFileSync(join(root, "docs/TEST_RESULTS.md"), report(results), "utf8");
+writeFileSync(process.env.LL_RESULTS_FILE ?? join(root, "docs/TEST_RESULTS.md"), report(results), "utf8");
 
 // ------------------------------------------------------------------ node:test
 test("controls: the script can fail", () => {
