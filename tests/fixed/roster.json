@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Priya Nair",
+    "phone_suffix": "4821",
+    "role": "officer"
+  },
+  {
+    "name": "Rahul S",
+    "phone_suffix": "3057",
+    "role": "member"
+  },
+  {
+    "name": "Rahul Sharma",
+    "phone_suffix": "7712",
+    "role": "member"
+  },
+  {
+    "name": "Ananya Iyer",
+    "phone_suffix": "1269",
+    "role": "member"
+  },
+  {
+    "name": "Karthik Reddy",
+    "phone_suffix": "9034",
+    "role": "member"
+  },
+  {
+    "name": "Meera Patel",
+    "phone_suffix": "5586",
+    "role": "member"
+  },
+  {
+    "name": "Vikram Joshi",
+    "phone_suffix": "2740",
+    "role": "member"
+  },
+  {
+    "name": "Sneha Kulkarni",
+    "phone_suffix": "6193",
+    "role": "guest"
+  }
+]

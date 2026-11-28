@@ -1,0 +1,195 @@
+[
+  {
+    "id": "I01",
+    "name": "Canon DSLR",
+    "aliases": [
+      "dslr",
+      "canon dslr",
+      "canon 80D"
+    ],
+    "parts": [
+      "body",
+      "18-55mm lens",
+      "battery",
+      "charger",
+      "strap"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I02",
+    "name": "Canon mirrorless",
+    "aliases": [
+      "canon mirrorles",
+      "mirrorless",
+      "canon R50"
+    ],
+    "parts": [
+      "body",
+      "lens",
+      "battery",
+      "charger",
+      "strap"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I03",
+    "name": "Manfrotto tripod",
+    "aliases": [
+      "tripod",
+      "manfrotto",
+      "tripod stand"
+    ],
+    "parts": [
+      "legs",
+      "quick-release plate"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I04",
+    "name": "Rode shotgun mic",
+    "aliases": [
+      "shotgun mic",
+      "rode shotgun",
+      "boom mic"
+    ],
+    "parts": [
+      "mic",
+      "windscreen",
+      "XLR cable"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I05",
+    "name": "Rode wireless mic set",
+    "aliases": [
+      "wireless mic",
+      "rode wireless",
+      "lav set",
+      "lapel mics"
+    ],
+    "parts": [
+      "transmitter",
+      "receiver",
+      "lav mic",
+      "charging cable"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I06",
+    "name": "Epson projector",
+    "aliases": [
+      "projector",
+      "epson proj",
+      "beamer"
+    ],
+    "parts": [
+      "projector",
+      "remote",
+      "HDMI cable",
+      "power cable",
+      "carry bag"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I07",
+    "name": "Raspberry Pi 4 kit",
+    "aliases": [
+      "raspi",
+      "pi kit",
+      "raspberry pi"
+    ],
+    "parts": [
+      "board",
+      "power adapter",
+      "SD card",
+      "case",
+      "HDMI cable"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I08",
+    "name": "Fluke multimeter",
+    "aliases": [
+      "multimeter",
+      "fluke",
+      "DMM",
+      "multimeeter"
+    ],
+    "parts": [
+      "meter",
+      "red probe",
+      "black probe",
+      "carry case"
+    ],
+    "status": "available"
+  },
+  {
+    "id": "I09",
+    "name": "Rigol oscilloscope",
+    "aliases": [
+      "scope",
+      "oscilloscope",
+      "CRO",
+      "rigol"
+    ],
+    "parts": [
+      "scope",
+      "probe 1",
+      "probe 2",
+      "power cord"
+    ],
+    "status": "on_loan",
+    "holder": "Karthik Reddy"
+  },
+  {
+    "id": "I10",
+    "name": "DJI gimbal",
+    "aliases": [
+      "gimbal",
+      "dji gimbal",
+      "stabilizer"
+    ],
+    "parts": [
+      "gimbal",
+      "charger",
+      "base",
+      "case"
+    ],
+    "status": "needs_repair"
+  },
+  {
+    "id": "I11",
+    "name": "LED panel light",
+    "aliases": [
+      "led light",
+      "panel light",
+      "video light"
+    ],
+    "parts": [],
+    "status": "available"
+  },
+  {
+    "id": "I12",
+    "name": "Arduino Uno starter kit",
+    "aliases": [
+      "arduino",
+      "uno kit",
+      "arduino starter"
+    ],
+    "parts": [
+      "board",
+      "USB cable",
+      "breadboard",
+      "jumper wires"
+    ],
+    "status": "on_loan",
+    "holder": "Meera Patel"
+  }
+]

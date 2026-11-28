@@ -26,6 +26,7 @@ Track 04 Community & operations / "Inventory over WhatsApp". English is the subm
 | D5 | action gate | enum {apply, ask_clarifying_question, escalate_to_officer, refuse} | policy table over (confidence, impact) | gate + policy row id |
 
 - Impact levels: low (availability answer), medium (create/close a loan on an available item), high (mark returned an item with condition ≠ ok, lend an item in needs_* status, any change to an item held by someone else).
+- Refuse (D5 = refuse): the message asks for a change outside the per-message action set (bulk changes, approving loans by text, "mark all"), or a sender whose name does not exactly match a roster entry asks for officer-only changes. Nothing changes; the officer queue shows an info flag (possible instruction injection / unmatched sender) that needs no approval, so the officer is not flooded with approvals.
 - Policy: apply only when every needed decision has confidence ≥ threshold for its impact (low 0.6 / medium 0.8 / high never auto: always officer). Conflicts (return of an item not on loan, borrow of an item on loan) → ask or escalate, never overwrite.
 
 ## Actions (permission + action)
