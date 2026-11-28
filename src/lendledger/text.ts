@@ -40,6 +40,15 @@ export function keepRanges(text: string, ranges: { start: number; end: number }[
   return out.join("");
 }
 
+/**
+ * A message that starts with a forward label ("Forwarded", "Fwd:", "fwd from the other group:") and then carries text is
+ * someone else's words passed on. It is not the sender's own request, even when it asks for an item.
+ */
+export function isForwardedWithBody(text: string): boolean {
+  const m = /^\s*(?:forwarded(?: many times)?|fwd:?|forwarded message|fwd from [^:\n]{0,60}:)/i.exec(text);
+  return !!m && text.slice(m[0].length).trim().length > 0;
+}
+
 /** Why a whole message carries no request of its own (quoted lines only, or only a "Forwarded" label), or null. */
 export function contextOnlyReason(text: string): string | null {
   if (text.trim().length === 0) return null;

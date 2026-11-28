@@ -365,3 +365,31 @@ test("'not returned yet' is a denial that is asked about; 'do not need' stays a 
   const d = await one("need the scope once Karthik Reddy is done with it", "Vikram Joshi");
   assert.equal(d.r!.policy_row, "R11-ask-borrow-on-loan");
 });
+
+// ------------------------------------------------------------------ a forward is someone else's words (held-out v2, V11)
+test("a forwarded request is not the forwarder's own request: nothing is written and the sender is asked", async () => {
+  for (const text of [
+    "Forwarded\nneed a tripod for the fest stall, does anyone have one? (from the other club's group)",
+    "Fwd: can someone lend me the Canon DSLR for saturday",
+    "fwd from the photo club: returned the tripod, all good",
+  ]) {
+    const { eng, r } = await one(text, "Rahul Sharma");
+    assert.ok(r, `"${text}" is read`);
+    assert.equal(events(eng), 0, `"${text}" must not change the ledger`);
+    // when the forwarded words read as a borrow or a return, the forward rule is what stops it
+    if (r!.d.D1_intent === "borrow_request" || r!.d.D1_intent === "return") {
+      assert.equal(r!.d.D5_gate, "ask_clarifying_question", `"${text}" is asked about`);
+      assert.equal(r!.policy_row, "R07-ask-forwarded-not-own");
+      assert.match(r!.reply.text, /forwarded/i);
+    }
+  }
+  // the V11 shape itself must reach the forward rule (a borrow-like ask in someone else's words)
+  const v11 = await one("Forwarded\nneed a tripod for the fest stall, can I borrow it saturday? (from the other club's group)", "Rahul Sharma");
+  assert.equal(v11.r!.policy_row, "R07-ask-forwarded-not-own");
+});
+
+test("neighbours of the forward rule: own words that mention forwarding still work", async () => {
+  const { eng, r } = await one("can I borrow the tripod? I will forward the receipt later", "Rahul Sharma");
+  assert.notEqual(r!.policy_row, "R07-ask-forwarded-not-own");
+  assert.ok(events(eng) >= 0);
+});

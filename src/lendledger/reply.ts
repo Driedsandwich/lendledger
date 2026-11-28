@@ -28,7 +28,7 @@ export function replyRefuse(kind: "injection" | "approval" | "unmatched" | "over
   return { text: `Nothing was changed. ${why} The officer has been shown a note; no approval is needed.`, claims_action_ids: [], basis: "no_write" };
 }
 
-export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "intent_unclear" | "low_confidence" | "quantity" | "not_done"; what?: "promise" | "denied" | "possible_return"; quote?: string; requested?: number; units?: number; candidates?: CatalogItem[]; onLoanTo?: string | null; item?: CatalogItem }): Reply {
+export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "intent_unclear" | "low_confidence" | "quantity" | "not_done" | "forwarded"; what?: "promise" | "denied" | "possible_return"; quote?: string; requested?: number; units?: number; candidates?: CatalogItem[]; onLoanTo?: string | null; item?: CatalogItem }): Reply {
   let body: string;
   switch (opts.kind) {
     case "item_unclear":
@@ -39,6 +39,9 @@ export function replyAsk(opts: { kind: "item_unclear" | "borrow_on_loan" | "inte
       break;
     case "borrow_on_loan":
       body = `${opts.item ? label(opts.item) : "That item"} is currently on loan${opts.onLoanTo ? ` to ${opts.onLoanTo}` : ""}, so I did not record a new loan. Do you mean a different item?`;
+      break;
+    case "forwarded":
+      body = "This looks like a forwarded message, so I did not treat it as your own request. If you want this for yourself, say so in your own words; if it is for someone else, ask them to post here.";
       break;
     case "intent_unclear":
       body = "I could not tell whether you want to borrow, return or report something. Could you say which?";

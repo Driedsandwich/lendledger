@@ -123,3 +123,7 @@ Only an exact roster officer can approve, reject or undo. Undo writes a compensa
 - Claim an action that is not in the ledger. Replies are built from committed action ids; if the write is unconfirmed the reply says so and nothing is claimed.
 - Overwrite. A conflict (borrow of a lent item, return of an item not lent) is asked or escalated; a stale version is a conflict.
 - Count an LLM's own confidence.
+
+
+### R07 — forwarded words are not the sender's own request (added after held-out v2)
+A message that starts with a forward label ("Forwarded", "Fwd:", "fwd from …:") and then carries text is someone else's words passed on. If those words read as a borrow or a return, the gate asks the sender (nothing is written): the forwarder may not be the person who needs the item. Kind: rule. Why a rule: the label is a fixed marker; no model is needed to see it, and a model must not guess who the request is for.

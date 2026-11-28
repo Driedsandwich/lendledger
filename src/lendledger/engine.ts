@@ -29,7 +29,7 @@ import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, typ
 import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
 import { detectSignals } from "./safety";
 import { parseExport } from "./parse";
-import { clauseAround, keepRanges, maskQuoted, maskRanges, quoteOf, scriptsIn, skeleton } from "./text";
+import { clauseAround, keepRanges, maskQuoted, maskRanges, quoteOf, scriptsIn, skeleton, isForwardedWithBody } from "./text";
 import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemState, LoanState, Permission, RosterEntry } from "./types";
 
 export const DEFAULT_MAX_TEXT = 4000;
@@ -334,7 +334,7 @@ export class Engine {
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,
-        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, non_event: nonEvent !== null, holder_claim: holderClaim, quantity,
+        out_of_scope: outOfScope, unmatched_officer_only: unmatchedOfficerOnly, oversize, intent_unclear: intentUnclear, non_event: nonEvent !== null, holder_claim: holderClaim, quantity, forwarded: isForwardedWithBody(text),
       });
       const d5 = makeDecision({
         type: "D5_gate", kind: "rule", source_id: msg.id, scope: item?.id ?? "none",
@@ -432,6 +432,7 @@ export class Engine {
     else if (first.gate.policy_row === "R12-ask-quantity-exceeds-stock") reply = replyAsk({ kind: "quantity", item: first.item!, requested: first.quantity!.requested, units: first.quantity!.units });
     else if (first.gate.policy_row === "R11-ask-borrow-on-loan") reply = replyAsk({ kind: "borrow_on_loan", item: first.item!, onLoanTo: first.state?.holder });
     else if (first.gate.policy_row === "R05-ask-intent-unclear") reply = replyAsk({ kind: "intent_unclear" });
+    else if (first.gate.policy_row === "R07-ask-forwarded-not-own") reply = replyAsk({ kind: "forwarded" });
     else if (first.gate.flags.includes("item_unresolved")) reply = replyAsk({ kind: "item_unclear", candidates: c.resolution.candidates.map((x) => this.item(x.item_id)) });
     else reply = replyAsk({ kind: "low_confidence" });
     return { ...p, outcome: "asked", actions: [], handoff: [], reply, commit_results: [] };
