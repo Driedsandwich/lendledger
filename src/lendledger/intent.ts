@@ -1,6 +1,6 @@
 // D1: message intent. Rules over patterns. An LLM may break a tie ONLY when rules disagree or none fire (engine.ts).
 import type { Quote } from "../core";
-import { quoteOf } from "./text";
+import { quoteOf, sentences } from "./text";
 import type { Intent } from "./types";
 import { DAMAGE_SOURCE } from "./words";
 
@@ -47,6 +47,8 @@ export interface IntentResult {
   disagree: Intent[]; // set when rules disagree: the candidates an LLM tie-break may choose from
   /** intent is "other" only because a guard removed a borrow/return word: a promise or a denial, which is worth a question */
   guarded?: { kind: "promise" | "denied"; quote: Quote };
+  /** sentences that ask about availability while another sentence carries the action: answered on the side, never part of the action */
+  side_questions?: { start: number; end: number }[];
 }
 
 /**
@@ -68,6 +70,7 @@ export function weakReturn(text: string): Quote | null {
 export function classifyIntent(raw: string): IntentResult {
   const text = raw.replace(/[\u2018\u2019]/g, "'"); // typographic apostrophes; same length, so offsets are unchanged
   const hits = new Map<Intent, Quote>();
+  const allHits = new Map<Intent, Quote[]>();
   let guarded: IntentResult["guarded"];
   for (const p of PATTERNS) {
     p.re.lastIndex = 0;
@@ -85,6 +88,7 @@ export function classifyIntent(raw: string): IntentResult {
         continue;
       }
       if (!hits.has(p.intent)) hits.set(p.intent, quoteOf(text, start, end));
+      allHits.set(p.intent, [...(allHits.get(p.intent) ?? []), quoteOf(text, start, end)]);
     }
   }
   const fired = [...hits.keys()];
@@ -93,6 +97,21 @@ export function classifyIntent(raw: string): IntentResult {
   // precedence between intents that normally travel together
   const remaining = new Set(fired);
   let reduced = false;
+  // "dropped the scope back at the lab. also is the proj free sat?": the question is its own sentence. The action wins the
+  // message; the question is answered beside it. (In the same sentence the old precedence below still applies.)
+  const side: { start: number; end: number }[] = [];
+  const actionHits = (["return", "borrow_request", "damage_report"] as Intent[]).flatMap((i) => allHits.get(i) ?? []);
+  const asks = allHits.get("availability_query") ?? [];
+  if (actionHits.length > 0 && asks.length > 0) {
+    const sents = sentences(text);
+    const at = (pos: number) => sents.findIndex((s) => pos >= s.start && pos < s.end);
+    const actionSentences = new Set(actionHits.map((q) => at(q.start)));
+    if (asks.every((q) => !actionSentences.has(at(q.start)))) {
+      remaining.delete("availability_query");
+      reduced = true;
+      for (const i of new Set(asks.map((q) => at(q.start)))) side.push({ start: sents[i]!.start, end: sents[i]!.end });
+    }
+  }
   if (remaining.has("return") && remaining.has("damage_report")) {
     remaining.delete("damage_report"); // the damage words are read by D3 (condition), not D1
     reduced = true;
@@ -103,7 +122,7 @@ export function classifyIntent(raw: string): IntentResult {
   }
   if (remaining.size === 1) {
     const intent = [...remaining][0]!;
-    return { intent, confidence: reduced ? 0.85 : 0.9, rule: reduced ? "single_intent_after_precedence" : "single_intent", quotes: [hits.get(intent)!], fired, disagree: [] };
+    return { intent, confidence: reduced ? 0.85 : 0.9, rule: reduced ? "single_intent_after_precedence" : "single_intent", quotes: [hits.get(intent)!], fired, disagree: [], side_questions: side };
   }
   return { intent: "other", confidence: 0.4, rule: "rules_disagree", quotes: [...remaining].map((i) => hits.get(i)!), fired, disagree: [...remaining] };
 }

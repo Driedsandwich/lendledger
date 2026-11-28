@@ -29,7 +29,7 @@ import { itemKey, openLoanFor, planBorrow, planDamage, planReturn, readItem, typ
 import { availabilityLine, label, replyAnswer, replyAsk, replyCommitted, replyDuplicate, replyEscalate, replyNotCommitted, replyRefuse, type Reply } from "./reply";
 import { detectSignals } from "./safety";
 import { parseExport } from "./parse";
-import { clauseAround, maskQuoted, quoteOf, scriptsIn, skeleton } from "./text";
+import { clauseAround, keepRanges, maskQuoted, maskRanges, quoteOf, scriptsIn, skeleton } from "./text";
 import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemState, LoanState, Permission, RosterEntry } from "./types";
 
 export const DEFAULT_MAX_TEXT = 4000;
@@ -255,13 +255,17 @@ export class Engine {
       });
     }
     const intent = intentRes.intent;
+    // A question in its own sentence beside an action ("dropped the scope back. also is the proj free sat?") is not part of the
+    // action: items, condition and due time are read without it, and the question is answered beside the outcome.
+    const side = intentRes.side_questions ?? [];
+    const act = side.length > 0 ? maskRanges(own, side) : own;
     const intentUnclear = intent === "other" && intentRes.rule === "rules_disagree";
 
     // ---- D2 items ----
     const skipD2 = signals.bulk.length > 0 || oversize;
     let resolution: Resolution;
     if (skipD2) resolution = { mentions: [], unresolved: "no_item_named", candidates: [], margin: 0 };
-    else resolution = resolveItems(own, this.index);
+    else resolution = resolveItems(act, this.index);
 
     // "Will return it tomorrow", "I didn't take it", "left the tripod at the lab": the sender said something about an event
     // but no request or report we can act on. Say so and ask, instead of dropping the line without a word.
@@ -287,7 +291,7 @@ export class Engine {
       let cond: ConditionResult | null = null;
       let d3: Decision | null = null;
       if (intent === "return" || intent === "damage_report") {
-        cond = assessCondition(own, item);
+        cond = assessCondition(act, item);
         if (intent === "damage_report" && cond.condition === "unknown") cond = { ...cond, condition: "damaged", rule: "damage_report_intent", confidence: 0.8 };
         d3 = makeDecision({
           type: "D3_condition", kind: "rule", source_id: msg.id, scope: item?.id ?? "none", quotes: cond.quote ? [cond.quote] : [],
@@ -312,7 +316,7 @@ export class Engine {
 
       // ---- D5 gate ----
       const confidence = Math.min(d1.confidence, mention ? mention.margin : 1, cond ? cond.confidence : 1);
-      const quantity = mention && item ? { requested: requestedQuantity(own, mention.quote.start, mention.quote.end), units: item.units ?? 1 } : undefined;
+      const quantity = mention && item ? { requested: requestedQuantity(act, mention.quote.start, mention.quote.end), units: item.units ?? 1 } : undefined;
       const gate = decideGate({
         intent, item: state ? { id: state.id, status: state.status, holder: state.holder } : null, sender: msg.sender,
         condition: cond?.condition ?? null, permission: perm.permission, confidence,
@@ -339,7 +343,7 @@ export class Engine {
     const partial = { ...base, decisions: allDecisions, d, policy_row: overall.policy_row };
 
     // ---- act ----
-    const ctx = { msg, own, nonEvent, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, approveByText, oversize, allDecisions };
+    const ctx = { msg, own: act, nonEvent, at, units, overall, resolution, signals, intentRes, matched, unmatchedOfficerOnly, outOfScope, approveByText, oversize, allDecisions };
     let result: ProcessResult;
     switch (overall.gate) {
       case "refuse":
@@ -353,6 +357,11 @@ export class Engine {
         break;
       default:
         result = await this.doApply(partial, ctx);
+    }
+    if (side.length > 0 && ["applied", "escalated", "asked", "conflict", "pending"].includes(result.outcome)) {
+      const lines = resolveItems(keepRanges(own, side), this.index).mentions.map((m) => availabilityLine(this.item(m.item_id), this.itemState(m.item_id), this.hasPendingApprovalFor(m.item_id)));
+      const answer = lines.length > 0 ? lines.join(" ") : "I could not tell which item you asked about, so I did not answer it. Ask again with the item name.";
+      result = { ...result, reply: { ...result.reply, text: `${result.reply.text} About your question: ${answer}` } };
     }
     this.persistRecord(result, at);
     return result;

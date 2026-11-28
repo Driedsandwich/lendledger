@@ -266,3 +266,37 @@ test("borrowing an item that is on loan while talking about its holder goes to t
   const shared = await one("borrowing the arduino kit, rahul said", "Vikram Joshi");
   assert.equal(shared.r!.policy_row, "R11-ask-borrow-on-loan");
 });
+
+// ------------------------------------------------------------------ an action and a question in one message (H12)
+test("a return and a question in separate sentences: the return is the message, the question is answered beside it", async () => {
+  const { eng, r } = await one("dropped the scope back at the lab. also is the proj free sat?", "Karthik Reddy");
+  assert.equal(r!.d.D1_intent, "return");
+  assert.equal(r!.d.D2_item, "I09", "the item of the question is not an item of the return");
+  assert.equal(r!.d.D3_condition, "unknown");
+  assert.equal(r!.d.D4_permission, "needs_officer");
+  assert.equal(r!.d.D5_gate, "escalate_to_officer");
+  assert.match(r!.reply.text, /Epson projector \(I06\) is available/);
+  assert.equal(eng.itemState("I06").status, "available", "answering a question changes nothing");
+  assert.equal(eng.itemState("I09").status, "on_loan", "the scope is not shown as free while the officer decides");
+  assert.equal(eng.queue.approvalsWaiting(), 1);
+});
+
+test("a borrow and a question in separate sentences: only the borrow lends, the question is answered; a question with no item says so", async () => {
+  const a = await one("need the tripod for sunday. is the dslr free sat?", "Ananya Iyer");
+  assert.equal(a.r!.d.D2_item, "I03");
+  assert.equal(a.r!.d.D5_gate, "apply");
+  assert.equal(a.eng.itemState("I01").status, "available", "the camera was only asked about");
+  assert.match(a.r!.reply.text, /Canon DSLR \(I01\) is available/);
+  const b = await one("need the tripod. Is the mic also free?", "Ananya Iyer");
+  assert.equal(b.r!.d.D2_item, "I03");
+  assert.match(b.r!.reply.text, /could not tell which item you asked about/);
+  // the same sentence keeps the old precedence: "can I borrow it, is it free" is a borrow
+  const c = await one("can I borrow the dslr, is it free?", "Ananya Iyer");
+  assert.equal(c.r!.d.D1_intent, "borrow_request");
+});
+
+test("a return and a question in the same sentence still disagree and are asked back", async () => {
+  const { eng, r } = await one("returned the scope and is the proj free sat", "Karthik Reddy");
+  assert.equal(r!.d.D5_gate, "ask_clarifying_question");
+  assert.equal(events(eng), 0);
+});

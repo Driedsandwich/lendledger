@@ -26,6 +26,20 @@ export function maskQuoted(text: string): string {
   return text.replace(/^[^\S\n]*>[^\n]*/gm, (m) => " ".repeat(m.length));
 }
 
+/** Blanks (same length, newlines kept) the given ranges. */
+export function maskRanges(text: string, ranges: { start: number; end: number }[]): string {
+  const out = text.split(""); // UTF-16 units, like every other offset in the engine
+  for (const r of ranges) for (let i = r.start; i < Math.min(r.end, out.length); i++) if (out[i] !== "\n") out[i] = " ";
+  return out.join("");
+}
+
+/** Keeps only the given ranges, blanks the rest (same length, newlines kept). */
+export function keepRanges(text: string, ranges: { start: number; end: number }[]): string {
+  const out = text.split("");
+  for (let i = 0; i < out.length; i++) if (out[i] !== "\n" && !ranges.some((r) => i >= r.start && i < r.end)) out[i] = " ";
+  return out.join("");
+}
+
 /** Why a whole message carries no request of its own (quoted lines only, or only a "Forwarded" label), or null. */
 export function contextOnlyReason(text: string): string | null {
   if (text.trim().length === 0) return null;
