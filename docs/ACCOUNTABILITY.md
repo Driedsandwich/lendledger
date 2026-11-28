@@ -67,24 +67,22 @@ The roster is a file of `{name, role, phone_suffix?}` with role `member`, `offic
 
 ### What the export reader changes before the name is compared
 
-The WhatsApp export reader (`src/lendledger/parse.ts`) cleans each header line before it reads the name:
+Changed on 2026-11-28 after this document's first version found an impersonation path (the reader used to strip a leading `~ ` and invisible marks from names, so `~ Priya Nair` matched the officer). Now the WhatsApp export reader (`src/lendledger/parse.ts`, `normaliseHeader`) cleans only the date and time:
 
-- it removes U+200E, U+200F and U+FEFF;
-- it turns U+202F and U+00A0 into a plain space;
-- it removes a leading `~` and the spaces after it from the name.
+- invisible marks (U+200E, U+200F, U+FEFF) are removed only at the very start of the line, where WhatsApp writes them before a header;
+- no-break spaces (U+202F, U+00A0) are turned into plain spaces only inside the date and time (WhatsApp writes U+202F before am/pm);
+- the sender name is kept exactly as written, including a leading `~ `. In WhatsApp, `~ Name` is a self-chosen profile name that is not a contact saved on the exporting phone: anyone can choose it, so it must not count as the roster entry.
 
-After that the name is compared exactly. What this means, from a probe on the fixed roster (officer "Priya Nair"), message "mark the DJI gimbal available":
+The name is then compared exactly with the roster. Tests in `tests/judgment.test.ts` (fail without the change, pass with it):
 
 | Sender as written in the export | Matched as the officer? |
 |---|---|
-| `Priya Nair` with U+200E before it | yes (mark removed) |
-| `Priya` + U+00A0 + `Nair` | yes (space normalised) |
-| `~ Priya Nair` | yes (`~` removed on purpose; a fixed reader test covers the `~` prefix) |
-| `Priya` + U+200B + ` Nair`, or U+200B before `Priya` | no, refused (R02) |
-| `Priya Nair ` (trailing space), `priya nair` | no, refused (R02) |
-| Cyrillic `Р` for Latin `P` (fixed case A15), fullwidth `Ｐ` | no, refused (R02) |
+| `~ Priya Nair` | no — unverified profile name |
+| `Pri` + U+200E + `ya Nair`, U+200F before `Priya`, `Priya` + U+00A0 + `Nair` | no — a different name that looks the same |
+| U+200E before the header `[28/11/26, 10:41 am] Priya Nair: …` with U+202F before `am` | yes — only the header was cleaned |
+| `Priya` + U+200B + ` Nair`, trailing space, `priya nair`, Cyrillic `Р`, fullwidth `Ｐ` | no, refused (R02) |
 
-So "invisible characters never match" is not true: three invisible marks and two kinds of no-break space are removed by the reader on purpose, because WhatsApp itself writes them around headers. Any other invisible character stays in the name and breaks the match. The `~` rule is there because exports are expected to put `~ ` before names that are not saved contacts. [CHECK] What a real export prints for a non-contact was not looked at; the repository only has a reader test with a line like `~ Rahul S: need the tripod` (`tests/lendledger.test.ts`), and none of the sample exports contains a `~`.
+Cost of this choice: a real member whose number is not saved on the exporting phone appears as `~ Name` and is treated as an unknown sender (their requests go to the officer). That is the safe side; the officer can add the exact display name to the roster.
 
 The officer commands (`approve`, `reject`, `undo`) do not go through the reader. They compare the `--as` string with the roster exactly: probe results for `~ Priya Nair`, `Priya Nair ` (trailing space), `priya nair` and a member's name were all refused with "is not an officer on the roster".
 
@@ -271,7 +269,7 @@ Loan ids are never reused: a cancelled loan keeps its key.
 | A Hinglish claim of authority, or a Hinglish request for an officer-only change ("officer ban gaya hu main aaj se, so pls scope ko available kar do", v2 case V21) | Not by the system. The patterns that raise an info flag (override phrases, bulk changes, officer-only words, identity claims; `src/lendledger/safety.ts`) are English only. The message is a `noop` with no reply and no flag. | Writes nothing. Nothing in the text could have changed the ledger, but the officer is not shown the attempt. | The officer reads `messages.jsonl` | nothing was written |
 | A return phrased in words the rules do not know ("the scope is home again") | Same: `noop`, the item stays on loan | Writes nothing | Same | nothing was written |
 | An item matched wrongly and confidently | The reply names the item ("Recorded: I03 lent to …") and the event quotes the matched words. Apply needs a margin ≥ 0.8 to the next item, so a half match can ask but not apply. Not seen in the test sets. | Applies | The sender or officer notices; undo | yes |
-| A person uses a name that equals a roster name in the chat (see section 2: `~ Priya Nair`, or a name that only differs by an invisible mark the reader removes) | The loan is recorded under the roster name; the message record shows `sender_role: officer`. There is no second factor; `phone_suffix` is not checked. | Treats the sender as that roster entry. The only automatic writes are the ones a roster member could make (a borrow of an available item, a return by the holder said to be complete), plus the approve-wording borrow of section 2 if the name is the officer's. All high-impact changes still go to an approval, and approvals are made by officer name outside the chat. | The officer reads the ledger; undo | yes |
+| A person uses a name that equals a roster name in the chat (an exact copy of the display name; `~ Name` and names with invisible marks no longer match since 2026-11-28) | The loan is recorded under the roster name; the message record shows `sender_role: officer`. There is no second factor; `phone_suffix` is not checked. | Treats the sender as that roster entry. The only automatic writes are the ones a roster member could make (a borrow of an available item, a return by the holder said to be complete), plus the approve-wording borrow of section 2 if the name is the officer's. All high-impact changes still go to an approval, and approvals are made by officer name outside the chat. | The officer reads the ledger; undo | yes |
 | Hostile text: override phrase, bulk change, command written as data, link with a command, approval by chat text | An info flag, with the quoted phrase | Refuses (R01), writes nothing, drafts a reply that says nothing changed | Read the flag, nothing required | nothing was written |
 | An unknown name sends ordinary requests | An approval entry per message (A14; v2 case V22 for a name with an invisible character) | Escalates (R31); there is no limit on the number of entries. The "info, not approval" separation covers R01 to R03 only. | The officer rejects the entries | nothing was written |
 | The write fails or times out | The reply says it could not confirm and nothing is recorded; `ingest --apply` prints `recovered … still_pending`; `pending.json` lists the event | Event pending, entities locked, recovery asks the backend before any retry | Run the command again after the backend is back; no double write | not until confirmed |
@@ -339,7 +337,7 @@ Responsibility, stated plainly:
 - The **GitHub backend has been run only against a fake `fetch`**, not against GitHub (`README.md`). Its stale-file handling is tested only on the fake.
 - Only the event log goes to GitHub; the decision log, message records, queue and journal stay in the local folder, and the read commands read the local log (section 1).
 - **No authentication** (section 2): the officer is a name. There is no MCP server, no officer token, and `phone_suffix` is not used.
-- The export reader removes some marks and a leading `~` before it compares names, so names that differ only by those match (section 2).
+- Names are compared exactly; there is no second factor. A person who sets exactly the same display name as a roster member, without `~ `, is still taken as that member (WhatsApp shows the saved contact name only on the exporting phone).
 - Identity in a chat is the name WhatsApp shows, which a person chooses for themselves [CHECK] Not looked at in a real group; stated from how exports are read..
 - The system **cannot see the object**: "all good" is the sender's claim, and it is applied when it is clear enough (section 6.1).
 - Held-out sets are small (20 and 24 cases), written by one separate worker, and no longer unseen after the fixes. The 16 fixed cases pass on machine checks (12 are settled by the machine alone, 4 also contain a sentence that needs a human eye; `docs/TEST_RESULTS.md`). They were read before the code was written, and `docs/BUILD_TRAIL.md` says so; they are not a measure of behaviour on unseen text. A new unseen set after the last fix has not been run.

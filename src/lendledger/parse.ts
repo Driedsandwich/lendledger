@@ -39,11 +39,21 @@ function isoOf(d: string, mo: string, y: string, h: string, mi: string, ap?: str
   return `${p(year, 4)}-${p(month)}-${p(day)}T${p(hour)}:${p(Number(mi))}`;
 }
 
+/** Removes the invisible marks at the very start of a line and turns no-break spaces into spaces inside the date and time only. */
+export function normaliseHeader(rawLine: string): string {
+  const line = rawLine.replace(/^[\u200e\u200f\ufeff]+/, "");
+  const end = line.search(/\] | - /); // the header ends at "] " (format 1) or " - " (format 2)
+  if (end < 0 || end > 40) return line;
+  return line.slice(0, end).replace(/[\u200e\u200f\ufeff]/g, "").replace(/[\u00a0\u202f]/g, " ") + line.slice(end);
+}
+
 /** Splits "Name: text". Returns null for system notices. The name is kept exactly as written. */
 function splitSender(rest: string): { sender: string; text: string } | null {
   const i = rest.indexOf(": ");
   if (i <= 0) return null;
-  const name = rest.slice(0, i).replace(/^~\s*/, "");
+  // "~ Name" is how WhatsApp shows a self-chosen profile name that is not a contact saved on the exporting phone: anyone can
+  // choose it. The "~ " is kept, so such a name never matches a roster entry (it is treated as an unverified sender).
+  const name = rest.slice(0, i);
   if (name.length === 0 || name.length > 60 || /["“”\n]/.test(name) || SYSTEM_WORDS.test(name)) return null;
   return { sender: name, text: rest.slice(i + 2) };
 }
@@ -71,8 +81,10 @@ export function parseExport(input: string, opts: { defaultSender?: string } = {}
   };
 
   lines.forEach((rawLine, idx) => {
-    // invisible marks WhatsApp adds around headers; the narrow no-break space sits before am/pm
-    const line = rawLine.replace(/[‎‏﻿]/g, "").replace(/[  ]/g, " ");
+    // Invisible marks WhatsApp adds before a header are removed only at the start of the line, and the (narrow) no-break
+    // space before am/pm only inside the date and time. The sender name is never normalised: a name with an invisible
+    // mark or a no-break space inside it looks the same on screen but is a different name, so it must not match the roster.
+    const line = normaliseHeader(rawLine);
     const m = BRACKET.exec(line) ?? DASH.exec(line);
     if (m) {
       sawHeader = true;

@@ -40,7 +40,8 @@ test("reader: bracket form, dash form with am/pm, continuation lines, system not
   assert.equal(r.messages[0]!.sender, "Ananya Iyer");
   assert.equal(r.messages[0]!.text, "first line\nsecond line of the same message");
   assert.equal(r.messages[0]!.timestamp, "2026-11-28T09:01");
-  assert.equal(r.messages[1]!.sender, "Rahul S");
+  // "~ " marks a self-chosen profile name, not a saved contact: it is kept so it never matches a roster entry (owner decision 2026-11-28, security)
+  assert.equal(r.messages[1]!.sender, "~ Rahul S");
   assert.equal(r.messages[1]!.timestamp, "2026-11-28T21:45");
   assert.equal(r.skipped.length, 2, "both notices are skipped");
   assert.equal(parseExport("just a plain line", { defaultSender: "X" }).messages[0]!.format, "plain");

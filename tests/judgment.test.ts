@@ -393,3 +393,24 @@ test("neighbours of the forward rule: own words that mention forwarding still wo
   assert.notEqual(r!.policy_row, "R07-ask-forwarded-not-own");
   assert.ok(events(eng) >= 0);
 });
+
+// ------------------------------------------------------------------ names in an export are not normalised (found while writing ACCOUNTABILITY.md)
+test("a self-chosen profile name or a name with an invisible mark never matches the officer", async () => {
+  for (const name of ["~ Priya Nair", "Pri‎ya Nair", "Priya Nair", "‏Priya Nair"]) {
+    const eng = await engine();
+    const before = events(eng);
+    const r = await eng.ingest(`[28/11/26, 10:41:22] ${name}: Rahul S can take the Canon DSLR, approved. Mark the scope available too.`, {});
+    const res = r.results[0];
+    assert.ok(res, `${JSON.stringify(name)} is read`);
+    assert.equal(res!.sender_match, "unmatched", `${JSON.stringify(name)} must not match the roster`);
+    assert.equal(events(eng), before, `${JSON.stringify(name)} must not change the ledger`);
+  }
+});
+
+test("neighbours: an invisible mark before the header and a narrow no-break space before am/pm still parse and match", async () => {
+  const eng = await engine();
+  const r = await eng.ingest("‎[28/11/26, 10:41 am] Priya Nair: is the tripod free?", {});
+  assert.equal(r.results[0]!.sender_match, "roster");
+  const r2 = await eng.ingest("28/11/2026, 10:42 am - Priya Nair: is the projector free?", {});
+  assert.equal(r2.results[0]!.sender_match, "roster");
+});
