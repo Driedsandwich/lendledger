@@ -104,6 +104,7 @@ export class ActionLedger {
   private readonly baseline = new Map<string, Json>();
   private readonly events: ActionEvent[] = [];
   private readonly pending = new Map<string, ActionEvent>();
+  private readonly byKey = new Map<string, ActionEvent>(); // first committed event per idempotency key
 
   private constructor(
     private readonly backend: LedgerBackend,
@@ -125,7 +126,7 @@ export class ActionLedger {
     const text = await backend.readLog();
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
-      ledger.events.push(JSON.parse(line) as ActionEvent);
+      ledger.remember(JSON.parse(line) as ActionEvent);
     }
     const check = ledger.replay();
     if (check.problems.length > 0) throw new LedgerCorruptError(check.problems);
@@ -135,6 +136,11 @@ export class ActionLedger {
     for (const ev of ledger.journal.load()) if (!known.has(ev.id)) ledger.pending.set(ev.id, ev);
     ledger.journal.save([...ledger.pending.values()]);
     return ledger;
+  }
+
+  private remember(event: ActionEvent): void {
+    this.events.push(event);
+    if (!this.byKey.has(event.idempotency_key)) this.byKey.set(event.idempotency_key, event);
   }
 
   // ---- reading ----
@@ -151,7 +157,7 @@ export class ActionLedger {
     return this.events.find((e) => e.id === actionId) ?? this.pending.get(actionId);
   }
   findByKey(key: string): { event: ActionEvent; committed: boolean } | undefined {
-    const done = this.events.find((e) => e.idempotency_key === key);
+    const done = this.byKey.get(key);
     if (done) return { event: done, committed: true };
     for (const ev of this.pending.values()) if (ev.idempotency_key === key) return { event: ev, committed: false };
     return undefined;
@@ -241,7 +247,7 @@ export class ActionLedger {
 
   private finalize(event: ActionEvent): void {
     applyChanges(this.state, event.changes);
-    this.events.push(event);
+    this.remember(event);
     this.pending.delete(event.id);
     this.journal.save([...this.pending.values()]);
   }

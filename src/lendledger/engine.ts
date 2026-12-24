@@ -568,7 +568,7 @@ export class Engine {
     if (!entry || entry.kind !== "approval") return { ok: false, reason: `no approval entry ${entryId}` };
     if (entry.status !== "pending") return { ok: false, reason: `entry ${entryId} is already ${entry.status}` };
     const proposal = entry.proposal as unknown as { intent: Intent; sender: string | null; timestamp: string | null; units: ProposalUnit[] } | null;
-    if (!proposal || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change; reject or leave it" };
+    if (!Array.isArray(proposal?.units) || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change; reject or leave it" };
 
     const at = this.now();
     let units = proposal.units;

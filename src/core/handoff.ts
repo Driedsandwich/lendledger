@@ -26,15 +26,17 @@ export type NewHandoff = Omit<HandoffEntry, "id" | "status" | "resolved">;
 
 export class HandoffQueue {
   private entries: HandoffEntry[] = [];
+  private readonly byId = new Map<string, HandoffEntry>();
   constructor(private readonly onChange?: (entries: HandoffEntry[]) => void) {}
 
   add(e: NewHandoff): HandoffEntry {
     const id = "h_" + shortHash([e.kind, e.source.message_id, e.policy_row, e.reason].join("|"), 10);
-    const existing = this.entries.find((x) => x.id === id);
+    const existing = this.byId.get(id);
     if (existing) return existing;
     // "pending" on an info entry only means "not yet read"; it is never counted as waiting work
     const entry: HandoffEntry = { ...clone(e), id, status: "pending" };
     this.entries.push(entry);
+    this.byId.set(id, entry);
     this.onChange?.(this.entries);
     return entry;
   }
@@ -63,6 +65,8 @@ export class HandoffQueue {
 
   load(entries: HandoffEntry[]): void {
     this.entries = clone(entries);
+    this.byId.clear();
+    for (const e of this.entries) if (!this.byId.has(e.id)) this.byId.set(e.id, e);
   }
 
   toJSON(): HandoffEntry[] {
