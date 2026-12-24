@@ -5,7 +5,7 @@
 //   lendledger explain <action-id>                show why an action happened
 //   lendledger queue | approve <entry-id> --as <officer> [--item I12] [--condition ok] | reject <entry-id> --as <officer>
 // Nothing is written unless --apply (ingest) or a command that is itself a write (undo, approve, reject) is used.
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FileBackend, GitHubBackend, MemoryBackend, type Decision, type HandoffEntry, type Journal, type LedgerBackend, type ActionEvent } from "./core";
 import { Engine, type MessageRecord, type ProcessResult } from "./lendledger/engine";
@@ -65,6 +65,7 @@ interface Paths {
   decisions: string;
   messages: string;
   handoff: string;
+  handoffNew: string; // entries added by an ingest that is still running (or stopped half way)
   pending: string;
   catalog: string;
   roster: string;
@@ -89,6 +90,7 @@ function pathsOf(a: Args): Paths {
     decisions: join(dir, "decisions.jsonl"),
     messages: join(dir, "messages.jsonl"),
     handoff: join(dir, "handoff.json"),
+    handoffNew: join(dir, "handoff.new.jsonl"),
     pending: join(dir, "pending.json"),
     catalog: findWorldFile(a, "catalog", dir),
     roster: findWorldFile(a, "roster", dir),
@@ -102,6 +104,12 @@ function readJson<T>(path: string, what: string): T {
 
 const readText = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 
+/** Replaces a whole file in one step: a process killed half way leaves the old file, never an empty one. */
+function replaceFile(path: string, text: string): void {
+  writeFileSync(path + ".tmp", text);
+  renameSync(path + ".tmp", path);
+}
+
 class FileJournal implements Journal {
   constructor(private readonly path: string) {}
   load(): ActionEvent[] {
@@ -109,17 +117,44 @@ class FileJournal implements Journal {
   }
   save(pending: ActionEvent[]): void {
     mkdirSync(dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(pending, null, 2));
+    replaceFile(this.path, JSON.stringify(pending, null, 2));
   }
 }
 
+/** handoff.json plus the entries of an ingest that did not reach its end. A half-written last line was never acted on. */
+function readHandoff(paths: Paths): HandoffEntry[] {
+  const entries = existsSync(paths.handoff) ? (JSON.parse(readFileSync(paths.handoff, "utf8")) as HandoffEntry[]) : [];
+  const known = new Set(entries.map((e) => e.id));
+  const lines = readText(paths.handoffNew).split("\n");
+  for (const line of lines.slice(0, -1)) {
+    if (!line) continue;
+    const e = JSON.parse(line) as HandoffEntry;
+    if (!known.has(e.id)) entries.push(e);
+    known.add(e.id);
+  }
+  return entries;
+}
+
+function saveHandoff(paths: Paths, entries: HandoffEntry[]): void {
+  replaceFile(paths.handoff, JSON.stringify(entries, null, 2));
+  rmSync(paths.handoffNew, { force: true });
+}
+
 /** mode "dry": all state is read but kept in memory; nothing is written anywhere. mode "write": state lives in the folder. */
-async function openEngine(a: Args, mode: "dry" | "write"): Promise<{ engine: Engine; paths: Paths }> {
+async function openEngine(a: Args, mode: "dry" | "write", bulk = false): Promise<{ engine: Engine; paths: Paths }> {
   const paths = pathsOf(a);
   const catalog = readJson<CatalogItem[]>(paths.catalog, "catalog");
   const roster = readJson<RosterEntry[]>(paths.roster, "roster");
   const previousRecords = readText(paths.messages).split("\n").filter(Boolean).map((l) => JSON.parse(l) as MessageRecord);
-  const previousHandoff = existsSync(paths.handoff) ? (JSON.parse(readFileSync(paths.handoff, "utf8")) as HandoffEntry[]) : [];
+  const previousHandoff = readHandoff(paths);
+  let written = previousHandoff.length;
+  // An ingest only adds entries, so each one is appended as it comes and handoff.json is written once at the end;
+  // rewriting the whole file per entry made long exports quadratic. Every other command writes the whole file.
+  const onHandoff = (entries: HandoffEntry[]): void => {
+    if (!bulk) return saveHandoff(paths, entries);
+    for (const e of entries.slice(written)) appendFileSync(paths.handoffNew, JSON.stringify(e) + "\n");
+    written = entries.length;
+  };
   const previousDecisionsJsonl = readText(paths.decisions);
 
   let backend: LedgerBackend;
@@ -140,7 +175,7 @@ async function openEngine(a: Args, mode: "dry" | "write"): Promise<{ engine: Eng
     previousRecords, previousHandoff, previousDecisionsJsonl,
     onDecision: mode === "write" ? (line) => appendFileSync(paths.decisions, line + "\n") : undefined,
     onRecord: mode === "write" ? (r) => appendFileSync(paths.messages, JSON.stringify(r) + "\n") : undefined,
-    onHandoff: mode === "write" ? (entries) => writeFileSync(paths.handoff, JSON.stringify(entries, null, 2)) : undefined,
+    onHandoff: mode === "write" ? onHandoff : undefined,
   });
   return { engine, paths };
 }
@@ -185,12 +220,14 @@ async function cmdIngest(a: Args): Promise<number> {
   const apply = a.flags.has("apply");
   if (dry === apply) fail("choose exactly one of --dry-run or --apply (nothing is written unless you say --apply)");
   if (!existsSync(file)) fail(`file not found: ${file}`);
-  const { engine } = await openEngine(a, dry ? "dry" : "write");
+  const { engine, paths } = await openEngine(a, dry ? "dry" : "write", apply);
+  if (existsSync(paths.handoffNew) && apply) saveHandoff(paths, engine.queue.toJSON());
   if (apply) {
     const rec = await engine.ledger.recover();
     for (const r of rec) console.log(`recovered ${r.id}: ${r.outcome}${r.reason ? " (" + r.reason + ")" : ""}`);
   }
   const { results, skipped } = await engine.ingest(readFileSync(file, "utf8"), { defaultSender: flag(a, "sender") });
+  if (existsSync(paths.handoffNew) && apply) saveHandoff(paths, engine.queue.toJSON());
   if (a.flags.has("json")) {
     console.log(JSON.stringify({ mode: dry ? "dry-run" : "apply", results: results.map((r) => ({ message: r.message, sender_match: r.sender_match, d: r.d, policy_row: r.policy_row, outcome: r.outcome, decisions: r.decisions, actions: r.actions, handoff: r.handoff, reply: r.reply })), skipped }, null, 2));
     return 0;
@@ -210,6 +247,7 @@ async function cmdUndo(a: Args): Promise<number> {
   const who = flag(a, "as");
   if (!id || !who) fail('undo needs <action-id> and --as "<officer>"');
   const { engine } = await openEngine(a, "write");
+  for (const r of await engine.ledger.recover()) console.log(`recovered ${r.id}: ${r.outcome}`);
   const out = await engine.undo(id, who);
   if ("error" in out) {
     console.error(`refused: ${out.error}`);
@@ -294,11 +332,13 @@ async function cmdApprove(a: Args): Promise<number> {
   const id = a.pos[1];
   const who = flag(a, "as");
   if (!id || !who) fail('approve needs <entry-id> and --as "<officer>"');
+  const condition = flag(a, "condition");
+  if (condition !== undefined && !["ok", "parts_missing", "damaged", "unknown"].includes(condition)) fail(`--condition must be ok, parts_missing, damaged or unknown, not "${condition}"`);
   const { engine } = await openEngine(a, "write");
   const rec = await engine.ledger.recover();
   for (const r of rec) console.log(`recovered ${r.id}: ${r.outcome}`);
   const items = flag(a, "item")?.split(",");
-  const res = await engine.approve(id, who, { items, condition: flag(a, "condition") as Condition | undefined });
+  const res = await engine.approve(id, who, { items, condition: condition as Condition | undefined });
   if (!res.ok) {
     console.error(`not approved: ${res.reason}`);
     return 1;
