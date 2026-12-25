@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -190,4 +192,33 @@ test("src/core imports nothing from src/lendledger (with a control that the chec
   const files = readdirSync(join(root, "src/core")).filter((f) => f.endsWith(".ts"));
   assert.ok(files.length >= 7, `checked ${files.length} core files`);
   for (const f of files) assert.equal(importsProduct(readFileSync(join(root, "src/core", f), "utf8")), false, `${f} imports a product`);
+});
+
+// ---- time limits: a server that sends the headers and then stops must not hold the caller ----
+/** A loopback server that answers 200, sends the first bytes of a body and then nothing more. */
+async function stalledServer(): Promise<{ url: string; closed: () => Promise<boolean>; stop: () => void }> {
+  let gone!: () => void;
+  const hungUp = new Promise<void>((r) => (gone = r));
+  const server = createServer((req, res) => {
+    res.on("close", () => gone());
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"');
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    closed: () => Promise.race([hungUp.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 1000))]),
+    stop: () => { server.closeAllConnections(); server.close(); },
+  };
+}
+
+test("the ledger read gives up, and hangs up, when the answer stops halfway", { timeout: 4000 }, async () => {
+  const s = await stalledServer();
+  try {
+    const gh = new GitHubBackend({ repo: "o/r", path: "ledger.jsonl", token: "test-not-a-secret", apiBase: s.url, timeoutMs: 200 });
+    await assert.rejects(gh.readLog(), /timed out after 200 ms/);
+    assert.equal(await s.closed(), true, "the connection was left open");
+  } finally {
+    s.stop();
+  }
 });
