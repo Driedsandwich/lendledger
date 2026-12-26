@@ -48,3 +48,7 @@ npm run serve:web     # optional: http://127.0.0.1:8137/ ; GitHub Pages needs no
 - `src/lendledger/` — this product: WhatsApp export reader, D1–D5, policy table (`policy.json`), reply drafts, engine.
 - `tests/fixed/` — the 16 cases and the starting catalog/roster, fixed before the code was written. Never edited to fit the code.
 - The GitHub backend (`GitHubBackend.fromEnv()`, token and repo from environment variables) is written against the REST contents API and tested only against a fake `fetch`; it has not been run against GitHub yet.
+
+## License
+
+[MIT License](LICENSE).
