@@ -91,6 +91,11 @@ export function classifyIntent(raw: string): IntentResult {
         if (!guarded && (DENIAL_BEFORE.test(before) || (p.intent === "return" && DENIAL_RETURN_BEFORE.test(before)))) guarded = { kind: "denied", quote: quoteOf(text, start, end) };
         continue;
       }
+      // "I need to return it" is about a future return. "Need" alone would open a new loan.
+      if (p.id === "borrow_verb" && /^(?:needs?|wants?)$/i.test(m[0]) && /^\s+to\s+return\b/i.test(text.slice(end))) {
+        guarded = { kind: "promise", quote: quoteOf(raw, start, end) };
+        continue;
+      }
       if (!hits.has(p.intent)) hits.set(p.intent, quoteOf(text, start, end));
       allHits.set(p.intent, [...(allHits.get(p.intent) ?? []), quoteOf(text, start, end)]);
     }
