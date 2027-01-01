@@ -22,9 +22,9 @@ export function openLoanFor(ledger: ActionLedger, itemId: string): { key: string
 }
 
 /** Loan ids are never reused: a compensated (cancelled) loan keeps its key. */
-export function nextLoanId(ledger: ActionLedger): string {
+export function nextLoanId(ledger: ActionLedger, offset = 0): string {
   const created = ledger.entityKeys("loan:").filter((k) => !k.startsWith("loan:LB-")).length; // LB- = loans already in the catalog file
-  return "L" + String(created + 1).padStart(3, "0");
+  return "L" + String(created + offset + 1).padStart(3, "0");
 }
 
 export function statusAfterReturn(condition: Condition): ItemStatus {
@@ -45,10 +45,10 @@ export interface PlannedChange {
   summary: string;
 }
 
-export function planBorrow(ledger: ActionLedger, itemId: string, holder: string, quote: string, at: string, dueText: string | null): PlannedChange {
+export function planBorrow(ledger: ActionLedger, itemId: string, holder: string, quote: string, at: string, dueText: string | null, offset = 0): PlannedChange {
   const item = readItem(ledger, itemId);
-  if (item.data.status === "on_loan") throw new Error(`${itemId} is already on loan`);
-  const loanId = nextLoanId(ledger);
+  if (item.data.status === "on_loan" || openLoanFor(ledger, itemId)) throw new Error(`${itemId} is already on loan`);
+  const loanId = nextLoanId(ledger, offset);
   const loan: LoanState = { id: loanId, item_id: itemId, holder, out_at: at, due_text: dueText, returned_at: null, return_condition: null, source_quote: quote };
   const after: ItemState = { ...item.data, status: "on_loan", holder, condition_notes: item.data.condition_notes };
   return {
@@ -64,7 +64,8 @@ export function planBorrow(ledger: ActionLedger, itemId: string, holder: string,
 export function planReturn(ledger: ActionLedger, itemId: string, condition: Condition, quote: string, at: string): PlannedChange {
   const item = readItem(ledger, itemId);
   const loan = openLoanFor(ledger, itemId);
-  if (item.data.status !== "on_loan" || !loan) throw new Error(`${itemId} has no open loan`);
+  // A damage report changes the condition while the holder still has the item.
+  if (!loan || item.data.holder !== loan.data.holder) throw new Error(`${itemId} has no open loan`);
   const status = statusAfterReturn(condition);
   const itemAfter: ItemState = { ...item.data, status, holder: null, condition_notes: condition === "ok" ? item.data.condition_notes : quote };
   const loanAfter: LoanState = { ...loan.data, returned_at: at, return_condition: condition };

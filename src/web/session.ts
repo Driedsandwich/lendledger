@@ -3,7 +3,7 @@
 import { MemoryBackend, type ActionEvent, type Decision, type HandoffEntry } from "../core";
 import { Engine, type ProcessResult } from "../lendledger/engine";
 import { messageId, parseExport } from "../lendledger/parse";
-import { planBorrow, planDamage, planReturn, readItem, type PlannedChange } from "../lendledger/plan";
+import { readItem } from "../lendledger/plan";
 import { skeleton } from "../lendledger/text";
 import type { CatalogItem, ChatMessage, Condition, Gate, Intent, ItemStatus, Permission, Role, RosterEntry } from "../lendledger/types";
 import { cloneWorld, DEFAULT_WORLD, type World } from "./world";
@@ -207,28 +207,12 @@ export class Session {
     const entry = this.engine.queue.get(handoffId);
     if (!entry || entry.kind !== "approval") return { ok: false, reason: "no approval entry" };
     if (entry.status !== "pending") return { ok: false, reason: `already ${entry.status}` };
-    const proposal = entry.proposal as unknown as { sender: string | null; timestamp: string | null; units?: { item_id: string | null; plan_kind: "borrow" | "return" | "damage" | null; condition: Condition | null; quote: string; due_text: string | null }[] } | null;
-    if (!proposal || !proposal.units || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change" };
-    let units = proposal.units;
-    if (edits.items) {
-      const kind = units[0]!.plan_kind;
-      units = edits.items.map((id) => ({ ...units[0]!, item_id: id, plan_kind: kind }));
-    }
+    const check = this.engine.planApproval(entry, edits);
+    if (!check.ok) return check;
     const lines: string[] = [];
     const summaries: string[] = [];
-    for (const u of units) {
-      if (!u.item_id) return { ok: false, reason: "the item is not decided yet: use Edit to pick the item" };
-      const condition = edits.condition ?? u.condition ?? "unknown";
-      let planned: PlannedChange;
-      try {
-        const at = proposal.timestamp ?? this.now();
-        if (u.plan_kind === "borrow") planned = planBorrow(this.engine.ledger, u.item_id, proposal.sender ?? "unknown", u.quote, at, u.due_text);
-        else if (u.plan_kind === "return") planned = planReturn(this.engine.ledger, u.item_id, condition, u.quote, at);
-        else planned = planDamage(this.engine.ledger, u.item_id, condition, u.quote);
-      } catch (err) {
-        return { ok: false, reason: `cannot be applied that way: ${err instanceof Error ? err.message : String(err)}` };
-      }
-      const before = readItem(this.engine.ledger, u.item_id).data;
+    for (const { unit: u, planned } of check.plans) {
+      const before = readItem(this.engine.ledger, u.item_id!).data;
       const itemChange = planned.changes.find((c) => c.entity === `item:${u.item_id}`);
       const after = (itemChange?.after ?? null) as unknown as { status: ItemStatus; holder: string | null } | null;
       const name = this.catalog.find((c) => c.id === u.item_id)?.name ?? u.item_id;
@@ -346,8 +330,13 @@ export class Session {
     const r = e.result;
     const h = this.handoffOf(e);
     switch (r.outcome) {
-      case "applied":
-        return this.undoneActionIds(e).length ? `Ledger updated, then undone: ${r.actions.map((a) => a.summary).join("; ")}` : `Ledger updated: ${r.actions.map((a) => a.summary).join("; ")}`;
+      case "applied": {
+        const undone = this.undoneActionIds(e);
+        if (undone.length && undone.length < r.actions.length) {
+          return "Ledger partly undone: " + r.actions.map((a) => `${undone.includes(a.id) ? "undone" : "not undone"}: ${a.summary}`).join("; ");
+        }
+        return `Ledger updated${undone.length ? ", then undone" : ""}: ${r.actions.map((a) => a.summary).join("; ")}`;
+      }
       case "escalated":
         if (h?.status === "approved") return `Officer ${h.resolved?.by ?? ""} approved. Ledger updated: ${this.approvedActionIds(e).map((id) => this.engine.ledger.findEvent(id)?.summary ?? id).join("; ")}`;
         if (h?.status === "rejected") return `Officer ${h.resolved?.by ?? ""} rejected. Ledger unchanged.`;

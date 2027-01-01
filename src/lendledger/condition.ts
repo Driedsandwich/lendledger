@@ -22,7 +22,8 @@ export interface ConditionResult {
 
 function firstUnnegated(re: RegExp, text: string): Quote | null {
   re.lastIndex = 0;
-  for (const m of text.matchAll(re)) {
+  // Match phone apostrophes just as D1 does, but quote the original text.
+  for (const m of text.replace(/[\u2018\u2019]/g, "'").matchAll(re)) {
     const start = m.index ?? 0;
     if (NEGATED_BEFORE.test(text.slice(Math.max(0, start - 20), start))) continue;
     return quoteOf(text, start, start + m[0].length);

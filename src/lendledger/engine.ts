@@ -104,6 +104,7 @@ interface Unit {
 
 interface ProposalUnit {
   item_id: string | null;
+  loan_id?: string | null; // which loan this report can close, even if approval comes much later
   plan_kind: "borrow" | "return" | "damage" | null;
   condition: Condition | null;
   quote: string;
@@ -443,6 +444,7 @@ export class Engine {
     const kind = intent === "borrow_request" ? "borrow" : intent === "return" ? "return" : intent === "damage_report" ? "damage" : null;
     const units: ProposalUnit[] = c.units.map((u) => ({
       item_id: u.item?.id ?? null,
+      ...(kind === "return" && u.item ? { loan_id: openLoanFor(this.ledger, u.item.id)?.data.id ?? null } : {}),
       plan_kind: kind === "borrow" && u.state?.status === "on_loan" ? null : kind, // a borrow of an item on loan proposes no change: there is nothing the officer could apply
       condition: u.cond?.condition ?? null,
       quote: (union(c.msg.text, [...c.intentRes.quotes, ...(u.mention ? [u.mention.quote] : c.resolution.candidates.flatMap((x) => (x.quote ? [x.quote] : [])))]) ?? quoteOf(c.msg.text, 0, Math.min(120, c.msg.text.length))).text,
@@ -555,6 +557,52 @@ export class Engine {
     return r && r.role === "officer" ? r : null;
   }
 
+  /** Check every item before writing the first one. The page previews these same plans. */
+  planApproval(entry: HandoffEntry, edits: { items?: string[]; condition?: Condition }, at = this.now()):
+    | { ok: true; plans: { unit: ProposalUnit; condition: Condition; planned: PlannedChange }[] }
+    | { ok: false; reason: string } {
+    const proposal = entry.proposal as unknown as { sender: string | null; timestamp: string | null; units: ProposalUnit[] } | null;
+    if (!Array.isArray(proposal?.units) || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change; reject or leave it" };
+    const units = edits.items?.map((id) => {
+      const original = proposal.units.find((u) => u.item_id === id);
+      return original ?? { ...proposal.units[0]!, item_id: id, loan_id: undefined };
+    }) ?? proposal.units;
+    if (!units.length || new Set(units.map((u) => u.item_id)).size !== units.length) return { ok: false, reason: "choose each item once" };
+    const plans = [];
+    let loans = 0;
+    for (const unit of units) {
+      const id = unit.item_id;
+      if (!id) return { ok: false, reason: "the item is not decided yet: use Edit to pick the item" };
+      const condition = edits.condition ?? unit.condition ?? "unknown";
+      let planned: PlannedChange;
+      try {
+        if (unit.plan_kind === "borrow") {
+          planned = planBorrow(this.ledger, id, proposal.sender ?? "unknown", unit.quote, proposal.timestamp ?? at, unit.due_text, loans++);
+        } else if (unit.plan_kind === "return") {
+          const current = openLoanFor(this.ledger, id)?.data;
+          // Before loan ids were saved in proposals, D4 recorded the original holder for each item.
+          let changed = unit.loan_id !== undefined && unit.loan_id !== (current?.id ?? null);
+          const index = proposal.units.indexOf(unit);
+          if (unit.loan_id === undefined && index >= 0) {
+            const permissions = entry.decision_ids.map((key) => this.decisions.get(key)).filter((d) => d?.type === "D4_permission");
+            const holder = permissions[index]?.inputs.facts["holder"];
+            changed = holder !== undefined && holder !== (current?.holder ?? null);
+          }
+          if (changed) {
+            return { ok: false, reason: `${id} no longer has the same loan. Check the current holder before recording another return.` };
+          }
+          planned = planReturn(this.ledger, id, condition, unit.quote, proposal.timestamp ?? at);
+        } else {
+          planned = planDamage(this.ledger, id, condition, unit.quote);
+        }
+      } catch (err) {
+        return { ok: false, reason: `cannot be applied that way: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      plans.push({ unit, condition, planned });
+    }
+    return { ok: true, plans };
+  }
+
   /**
    * Officer approves (optionally editing the item and/or the return condition). Only a roster entry with role officer,
    * matched by exact name, can approve. The action's actor is the officer; the original decisions stay linked.
@@ -567,31 +615,15 @@ export class Engine {
     const entry = this.queue.get(entryId);
     if (!entry || entry.kind !== "approval") return { ok: false, reason: `no approval entry ${entryId}` };
     if (entry.status !== "pending") return { ok: false, reason: `entry ${entryId} is already ${entry.status}` };
-    const proposal = entry.proposal as unknown as { intent: Intent; sender: string | null; timestamp: string | null; units: ProposalUnit[] } | null;
-    if (!Array.isArray(proposal?.units) || proposal.units.every((u) => !u.plan_kind)) return { ok: false, reason: "this entry proposes no change; reject or leave it" };
-
     const at = this.now();
-    let units = proposal.units;
+    const check = this.planApproval(entry, edits, at);
+    if (!check.ok) return check;
     const extraDecisions: Decision[] = [];
-    if (edits.items) {
-      const kind = units[0]!.plan_kind;
-      units = edits.items.map((id) => ({ ...units[0]!, item_id: id, plan_kind: kind }));
-      for (const id of edits.items) {
-        extraDecisions.push(makeDecision({ type: "D2_item_edited", kind: "rule", source_id: entry.source.message_id, scope: `${entry.id}:${id}`, quotes: [], facts: { entry: entry.id, candidates: units[0]!.candidates }, output: { item_id: id }, confidence: 1, actor: officer.name }));
-      }
+    for (const id of edits.items ?? []) {
+      extraDecisions.push(makeDecision({ type: "D2_item_edited", kind: "rule", source_id: entry.source.message_id, scope: `${entry.id}:${id}`, quotes: [], facts: { entry: entry.id, candidates: check.plans[0]!.unit.candidates }, output: { item_id: id }, confidence: 1, actor: officer.name }));
     }
     const events: ActionEvent[] = [];
-    for (const u of units) {
-      if (!u.item_id) return { ok: false, reason: "the item is not decided: edit the entry with the item id before approving" };
-      const condition = edits.condition ?? u.condition ?? "unknown";
-      let planned: PlannedChange;
-      try {
-        if (u.plan_kind === "borrow") planned = planBorrow(this.ledger, u.item_id, proposal.sender ?? "unknown", u.quote, proposal.timestamp ?? at, u.due_text);
-        else if (u.plan_kind === "return") planned = planReturn(this.ledger, u.item_id, condition, u.quote, proposal.timestamp ?? at);
-        else planned = planDamage(this.ledger, u.item_id, condition, u.quote);
-      } catch (err) {
-        return { ok: false, reason: `state changed since the escalation: ${err instanceof Error ? err.message : String(err)}` };
-      }
+    for (const { unit: u, condition, planned } of check.plans) {
       const approval = makeDecision({ type: "D6_officer_approval", kind: "rule", source_id: entry.source.message_id, scope: `${entry.id}:${u.item_id}`, facts: { entry: entry.id, edits: edits as unknown as Json }, output: { approved: true, item_id: u.item_id, condition }, confidence: 1, actor: officer.name });
       this.decisions.append(approval);
       for (const d of extraDecisions) this.decisions.append(d);

@@ -55,6 +55,7 @@ export function decidePermission(c: PermissionContext): PermissionResult {
     }
     case "return": {
       if (!c.item) return r("needs_officer", "D4-09a", "A return must close a specific loan; the item is not decided.");
+      if (c.item.status !== "on_loan" && c.item.holder) return r("needs_officer", "D4-09f", `The item is still held by ${c.item.holder} and marked ${c.item.status}. Check its condition before closing the loan.`);
       if (c.item.status !== "on_loan") return r("needs_officer", "D4-09b", "No open loan for this item.");
       if (c.item.holder !== c.sender && role !== "officer") return r("needs_officer", "D4-09c", `The item is held by ${c.item.holder ?? "someone else"}, not by the sender.`);
       if (c.condition !== "ok") return r("needs_officer", "D4-09d", `Return condition is ${c.condition ?? "unknown"}; an item that is not clearly fine is checked by the officer.`);
